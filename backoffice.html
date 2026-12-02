@@ -1698,14 +1698,17 @@ async function processSalesCostDeviation() {
             var text = e.target.result;
             
             // 📡 PARALLEL ENGINE QUERY POOL: Fetches structural mappings and snapshots in one network loop
-                       var results = await Promise.all([
+                             var results = await Promise.all([
                 fetch(API_URL + "recipe_ingredients", { headers: { "apikey": API_KEY } }).then(r => r.json()),
                 fetch(API_URL + "recipes", { headers: { "apikey": API_KEY } }).then(r => r.json()),
                 fetch(API_URL + "ingredients", { headers: { "apikey": API_KEY } }).then(r => r.json()),
-                fetch(API_URL + `daily_stock_snapshots?snapshot_date=eq.${dateFrom}&select=ingredient_id,recorded_qty`, { headers: { "apikey": API_KEY } }).then(r => r.json()),
-                fetch(API_URL + `daily_stock_snapshots?snapshot_date=eq.${dateTo}&select=ingredient_id,recorded_qty`, { headers: { "apikey": API_KEY } }).then(r => r.json()),
+                // Fetch latest snapshot on or before dateFrom
+                fetch(API_URL + `daily_stock_snapshots?snapshot_date=lte.${dateFrom}&order=snapshot_date.desc&select=ingredient_id,recorded_qty,snapshot_date`, { headers: { "apikey": API_KEY } }).then(r => r.json()),
+                // Fetch latest snapshot on or before dateTo
+                fetch(API_URL + `daily_stock_snapshots?snapshot_date=lte.${dateTo}&order=snapshot_date.desc&select=ingredient_id,recorded_qty,snapshot_date`, { headers: { "apikey": API_KEY } }).then(r => r.json()),
                 fetch(API_URL + "supplier_formats", { headers: { "apikey": API_KEY } }).then(r => r.json())
             ]);
+
             
             var mappings = results[0];
             var recipes = results[1];
@@ -1720,17 +1723,28 @@ async function processSalesCostDeviation() {
                 return;
             }
             
-            // Map opening snapshots into a high-speed O(1) RAM lookup dictionary table
+                       // Map opening snapshots (keep only the closest date <= dateFrom)
             var openingStockMap = {};
             if (Array.isArray(openingSnapshots)) {
-                openingSnapshots.forEach(s => { openingStockMap[String(s.ingredient_id).toLowerCase().trim()] = parseFloat(s.recorded_qty || 0); });
+                openingSnapshots.forEach(s => { 
+                    var idKey = String(s.ingredient_id).toLowerCase().trim();
+                    if (openingStockMap[idKey] === undefined) {
+                        openingStockMap[idKey] = parseFloat(s.recorded_qty || 0);
+                    }
+                });
             }
 
-            // Map closing snapshots into a high-speed O(1) RAM lookup dictionary table
+            // Map closing snapshots (keep only the closest date <= dateTo)
             var closingStockMap = {};
             if (Array.isArray(closingSnapshots)) {
-                closingSnapshots.forEach(s => { closingStockMap[String(s.ingredient_id).toLowerCase().trim()] = parseFloat(s.recorded_qty || 0); });
+                closingSnapshots.forEach(s => { 
+                    var idKey = String(s.ingredient_id).toLowerCase().trim();
+                    if (closingStockMap[idKey] === undefined) {
+                        closingStockMap[idKey] = parseFloat(s.recorded_qty || 0);
+                    }
+                });
             }
+
 
             // Build lookup dictionaries for lightning-fast indexing loops
             var recMapById = {};
