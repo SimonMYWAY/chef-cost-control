@@ -1868,11 +1868,13 @@ async function executeDecompositionAndRender(lines, headers, idxQty, idxProd, id
     }
 
     try {
-        // 2. 🌐 LIVE RECEIVING DATA: Fetch real data strings logged by the Receiving App
+                // 2. 🌐 LIVE RECEIVING DATA: Fetch real data strings logged by the Receiving App
         var invoiceUrl = API_URL + "invoice_items?invoice_date=gte." + dateFrom + "&invoice_date=lte." + dateTo;
         var invoiceRes = await fetch(invoiceUrl, { headers: { "apikey": API_KEY } });
         var realPurchasedLines = await invoiceRes.json();
         
+        // 💱 CURRENCY CONVERSION CONSTANT: Nicaraguan Córdoba (C$) to USD ($)
+        const EXCHANGE_RATE_NIO_TO_USD = 36.6243;
         var totalRealInvoiceSpending = 0;
         
         if (Array.isArray(realPurchasedLines) && !realPurchasedLines.message) {
@@ -1881,7 +1883,10 @@ async function executeDecompositionAndRender(lines, headers, idxQty, idxProd, id
                 var cleanIngId = String(line.ingredient_id).toLowerCase().trim();
                 
                 var rawPurchasedQty = parseFloat(line.actual_quantity_purchased || 0);
-                var purchasedCost = parseFloat(line.actual_total_cost || 0);
+                
+                // 💱 Convert invoice total from Córdobas (C$) to USD ($)
+                var rawPurchasedCostNIO = parseFloat(line.actual_total_cost || 0);
+                var purchasedCostUSD = rawPurchasedCostNIO / EXCHANGE_RATE_NIO_TO_USD;
                 
                 var masterIngredientAssetRow = ingMap[cleanIngId];
                 var lineMultiplierFactor = 1.0;
@@ -1890,7 +1895,7 @@ async function executeDecompositionAndRender(lines, headers, idxQty, idxProd, id
                 }
                 
                 var standardQtyConvertedValue = rawPurchasedQty * lineMultiplierFactor;
-                totalRealInvoiceSpending += purchasedCost;
+                totalRealInvoiceSpending += purchasedCostUSD;
                 
                 if (!theoreticalUsage[cleanIngId]) {
                     var dbIng = masterIngredientAssetRow;
@@ -1906,9 +1911,10 @@ async function executeDecompositionAndRender(lines, headers, idxQty, idxProd, id
                 }
                 
                 theoreticalUsage[cleanIngId].actualQtyPurchasedConverted += standardQtyConvertedValue;
-                theoreticalUsage[cleanIngId].actualCost += purchasedCost;
+                theoreticalUsage[cleanIngId].actualCost += purchasedCostUSD;
             });
         }
+
         // Re-compile working data arrays to calculate side-by-side variances
         var itemsArray = [];
         for (var k in theoreticalUsage) { itemsArray.push(theoreticalUsage[k]); }
