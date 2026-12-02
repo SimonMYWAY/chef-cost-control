@@ -1880,7 +1880,7 @@ async function executeDecompositionAndRender(lines, headers, idxQty, idxProd, id
         const EXCHANGE_RATE_NIO_TO_USD = 36.6243;
         var totalRealInvoiceSpending = 0;
         
-              if (Array.isArray(realPurchasedLines) && !realPurchasedLines.message) {
+                    if (Array.isArray(realPurchasedLines) && !realPurchasedLines.message) {
             realPurchasedLines.forEach(line => {
                 if (!line.ingredient_id) return;
                 var cleanIngId = String(line.ingredient_id).toLowerCase().trim();
@@ -1889,6 +1889,9 @@ async function executeDecompositionAndRender(lines, headers, idxQty, idxProd, id
                 var rawPurchasedQty = parseFloat(line.actual_quantity_purchased || 0);
                 var rawPurchasedCostNIO = parseFloat(line.actual_total_cost || 0);
                 var purchasedCostUSD = rawPurchasedCostNIO / EXCHANGE_RATE_NIO_TO_USD;
+                
+                // ✅ Properly define masterIngredientAssetRow from ingMap
+                var masterIngredientAssetRow = ingMap[cleanIngId];
                 
                 // 🎯 STRICT PURCHASE FACTOR LOOKUP: Match ingredient_id + purchase_uom in supplier_formats
                 var purchaseConversionFactor = 1.0;
@@ -1906,14 +1909,12 @@ async function executeDecompositionAndRender(lines, headers, idxQty, idxProd, id
                 // Convert Purchase UOM -> Standard Recipe UOM
                 var standardQtyConvertedValue = rawPurchasedQty * purchaseConversionFactor;
                 totalRealInvoiceSpending += purchasedCostUSD;
-
                 
                 if (!theoreticalUsage[cleanIngId]) {
-                    var dbIng = masterIngredientAssetRow;
                     theoreticalUsage[cleanIngId] = {
                         id: cleanIngId,
-                        name: dbIng ? (dbIng.name_es || "Ingrediente Extra") : "Compra Fuera de Catálogo",
-                        unit: dbIng ? (dbIng.uom || "N/A") : "N/A",
+                        name: masterIngredientAssetRow ? (masterIngredientAssetRow.name_es || "Ingrediente Extra") : "Compra Fuera de Catálogo",
+                        unit: masterIngredientAssetRow ? (masterIngredientAssetRow.uom || "N/A") : "N/A",
                         theoreticalQty: 0,
                         theoreticalCost: 0,
                         actualQtyPurchasedConverted: 0,
@@ -1925,6 +1926,7 @@ async function executeDecompositionAndRender(lines, headers, idxQty, idxProd, id
                 theoreticalUsage[cleanIngId].actualCost += purchasedCostUSD;
             });
         }
+
 
         // Re-compile working data arrays to calculate side-by-side variances
         var itemsArray = [];
