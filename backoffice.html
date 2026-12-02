@@ -1893,18 +1893,18 @@ async function executeDecompositionAndRender(lines, headers, idxQty, idxProd, id
                 // ✅ Properly define masterIngredientAssetRow from ingMap
                 var masterIngredientAssetRow = ingMap[cleanIngId];
                 
-                // 🎯 STRICT PURCHASE FACTOR LOOKUP: Match ingredient_id + purchase_uom in supplier_formats
+                                // 🎯 STRICT PURCHASE FACTOR LOOKUP: Only multiply if supplier_uom matches purchase_uom!
                 var purchaseConversionFactor = 1.0;
-                if (Array.isArray(supplierFormats)) {
+                if (Array.isArray(supplierFormats) && linePurchaseUom && linePurchaseUom !== String(masterIngredientAssetRow?.uom || "").toLowerCase().trim()) {
                     var matchingFormat = supplierFormats.find(f => 
                         String(f.ingredient_id).toLowerCase().trim() === cleanIngId &&
-                        (!linePurchaseUom || String(f.purchase_uom || "").toLowerCase().trim() === linePurchaseUom)
-                    ) || supplierFormats.find(f => String(f.ingredient_id).toLowerCase().trim() === cleanIngId);
-                    
+                        String(f.purchase_uom || "").toLowerCase().trim() === linePurchaseUom
+                    );
                     if (matchingFormat && matchingFormat.units_per_purchase) {
                         purchaseConversionFactor = parseFloat(matchingFormat.units_per_purchase) || 1.0;
                     }
                 }
+
                 
                 // Convert Purchase UOM -> Standard Recipe UOM
                 var standardQtyConvertedValue = rawPurchasedQty * purchaseConversionFactor;
@@ -2012,6 +2012,20 @@ async function executeDecompositionAndRender(lines, headers, idxQty, idxProd, id
             // 🧮 2. PERPETUAL KITCHEN USE EQUATION: Real Consumption = Opening + Purchases - Closing
             var realKitchenConsumptionQty = initialStockLevel + totalPurchasesVolume - finalStockLevel;
             if (realKitchenConsumptionQty < 0) realKitchenConsumptionQty = 0.0000;
+            
+            // 🔍 TEMPORARY DIAGNOSTIC FOR COSTILLA DE RES
+if (item.name.toLowerCase().includes("costilla")) {
+    console.log("🥩 COSTILLA DE RES AUDIT:", {
+        openingStock: initialStockLevel,
+        purchasesConverted_lb: totalPurchasesVolume,
+        closingStock: finalStockLevel,
+        realConsumption_lb: realKitchenConsumptionQty,
+        theoreticalConsumption_lb: item.theoreticalQty,
+        actualCost_USD: item.actualCost,
+        stdCost_USD: stdCost
+    });
+}
+
 
             // 🪙 3. FIFO UNIT COST EVALUATION: Real cost per standard unit delivered
             var realUnitCost = totalPurchasesVolume > 0 ? (item.actualCost / totalPurchasesVolume) : stdCost;
