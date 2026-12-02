@@ -1698,14 +1698,13 @@ async function processSalesCostDeviation() {
             var text = e.target.result;
             
             // 📡 PARALLEL ENGINE QUERY POOL: Fetches structural mappings and snapshots in one network loop
-            var results = await Promise.all([
+                       var results = await Promise.all([
                 fetch(API_URL + "recipe_ingredients", { headers: { "apikey": API_KEY } }).then(r => r.json()),
                 fetch(API_URL + "recipes", { headers: { "apikey": API_KEY } }).then(r => r.json()),
                 fetch(API_URL + "ingredients", { headers: { "apikey": API_KEY } }).then(r => r.json()),
-                // Fetch the exact opening inventory balances recorded at 23:30 on the starting date checkpoint
                 fetch(API_URL + `daily_stock_snapshots?snapshot_date=eq.${dateFrom}&select=ingredient_id,recorded_qty`, { headers: { "apikey": API_KEY } }).then(r => r.json()),
-                // Fetch the exact closing inventory balances recorded at 23:30 on the ending date checkpoint
-                fetch(API_URL + `daily_stock_snapshots?snapshot_date=eq.${dateTo}&select=ingredient_id,recorded_qty`, { headers: { "apikey": API_KEY } }).then(r => r.json())
+                fetch(API_URL + `daily_stock_snapshots?snapshot_date=eq.${dateTo}&select=ingredient_id,recorded_qty`, { headers: { "apikey": API_KEY } }).then(r => r.json()),
+                fetch(API_URL + "supplier_formats", { headers: { "apikey": API_KEY } }).then(r => r.json())
             ]);
             
             var mappings = results[0];
@@ -1713,6 +1712,8 @@ async function processSalesCostDeviation() {
             var ingredients = results[2];
             var openingSnapshots = results[3];
             var closingSnapshots = results[4];
+            var supplierFormats = results[5];
+
             
             if (!mappings || !recipes || !ingredients) {
                 resultsContainer.innerHTML = "<div style='color:#ef4444;'>❌ Error al conectar con los servidores de base de datos.</div>";
@@ -1771,12 +1772,13 @@ async function processSalesCostDeviation() {
             
             // 🚀 PASS DATASTREAM DOWNSTREAM TO THE MODIFIED MULTI-TIER EXPLOATION CORE:
             // We pass the compiled opening and closing inventory maps safely into our processing grid
-            executeDecompositionAndRender(
+                       executeDecompositionAndRender(
                 lines, headers, idxQty, idxProd, idxId, 
                 recMapById, recMapByRevo, recMapByName, ingMap, 
                 mappings, resultsContainer, dateFrom, dateTo,
-                openingStockMap, closingStockMap
+                openingStockMap, closingStockMap, supplierFormats
             );
+
             
         } catch (err) {
             console.error("Sales variance breakdown initialization crash:", err);
@@ -1788,7 +1790,8 @@ async function processSalesCostDeviation() {
 }
 
 // 📊 INTEGRATED VARIANCE ENGINE (PERPETUAL SNAPSHOT MATRIX EDITION - PART 1 OF 3)
-async function executeDecompositionAndRender(lines, headers, idxQty, idxProd, idxId, recMapById, recMapByRevo, recMapByName, ingMap, mappings, resultsContainer, dateFrom, dateTo, openingStockMap, closingStockMap) {
+async function executeDecompositionAndRender(lines, headers, idxQty, idxProd, idxId, recMapById, recMapByRevo, recMapByName, ingMap, mappings, resultsContainer, dateFrom, dateTo, openingStockMap, closingStockMap, supplierFormats) {
+
     var theoreticalUsage = {}; 
     var unmatchedSalesCount = 0;
     var totalTheoreticalSalesCost = 0;
@@ -1877,25 +1880,33 @@ async function executeDecompositionAndRender(lines, headers, idxQty, idxProd, id
         const EXCHANGE_RATE_NIO_TO_USD = 36.6243;
         var totalRealInvoiceSpending = 0;
         
-        if (Array.isArray(realPurchasedLines) && !realPurchasedLines.message) {
+              if (Array.isArray(realPurchasedLines) && !realPurchasedLines.message) {
             realPurchasedLines.forEach(line => {
                 if (!line.ingredient_id) return;
                 var cleanIngId = String(line.ingredient_id).toLowerCase().trim();
+                var linePurchaseUom = String(line.supplier_uom || "").toLowerCase().trim();
                 
                 var rawPurchasedQty = parseFloat(line.actual_quantity_purchased || 0);
-                
-                // 💱 Convert invoice total from Córdobas (C$) to USD ($)
                 var rawPurchasedCostNIO = parseFloat(line.actual_total_cost || 0);
                 var purchasedCostUSD = rawPurchasedCostNIO / EXCHANGE_RATE_NIO_TO_USD;
                 
-                var masterIngredientAssetRow = ingMap[cleanIngId];
-                var lineMultiplierFactor = 1.0;
-                if (masterIngredientAssetRow) {
-                    lineMultiplierFactor = parseFloat(masterIngredientAssetRow.inventory_conversion_factor) || 1.0;
+                // 🎯 STRICT PURCHASE FACTOR LOOKUP: Match ingredient_id + purchase_uom in supplier_formats
+                var purchaseConversionFactor = 1.0;
+                if (Array.isArray(supplierFormats)) {
+                    var matchingFormat = supplierFormats.find(f => 
+                        String(f.ingredient_id).toLowerCase().trim() === cleanIngId &&
+                        (!linePurchaseUom || String(f.purchase_uom || "").toLowerCase().trim() === linePurchaseUom)
+                    ) || supplierFormats.find(f => String(f.ingredient_id).toLowerCase().trim() === cleanIngId);
+                    
+                    if (matchingFormat && matchingFormat.units_per_purchase) {
+                        purchaseConversionFactor = parseFloat(matchingFormat.units_per_purchase) || 1.0;
+                    }
                 }
                 
-                var standardQtyConvertedValue = rawPurchasedQty * lineMultiplierFactor;
+                // Convert Purchase UOM -> Standard Recipe UOM
+                var standardQtyConvertedValue = rawPurchasedQty * purchaseConversionFactor;
                 totalRealInvoiceSpending += purchasedCostUSD;
+
                 
                 if (!theoreticalUsage[cleanIngId]) {
                     var dbIng = masterIngredientAssetRow;
