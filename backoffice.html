@@ -2003,6 +2003,9 @@ async function executeDecompositionAndRender(lines, headers, idxQty, idxProd, id
                             "<th style='text-align:left; padding:10px;'>Ingrediente</th>" +
                             "<th style='text-align:center; padding:10px;'>Unidad Base</th>" +
                             "<th style='text-align:right; padding:10px;'>Consumo Teórico</th>" +
+                            "<th style='text-align:right; padding:10px;'>Compras Reales</th>" +
+                            "<th style='text-align:right; padding:10px;'>Stock Inicial</th>" +
+                            "<th style='text-align:right; padding:10px;'>Stock Final</th>" +
                             "<th style='text-align:right; padding:10px;'>Consumo Real de Cocina</th>" +
                             "<th style='text-align:right; padding:10px;'>Desviación Eficiencia (Uso)</th>" +
                             "<th style='text-align:right; padding:10px;'>Desviación Compra (Precio)</th>" +
@@ -2018,28 +2021,16 @@ async function executeDecompositionAndRender(lines, headers, idxQty, idxProd, id
             
             if (stdCost === 0 && item.theoreticalQty > 0) stdCost = item.theoreticalCost / item.theoreticalQty;
             
-            // 📊 1. EXTRACT CRITICAL TIME snapshots FOR THE SPECIFIC INGREDIENT ROW
-            var initialStockLevel = openingStockMap[cleanKey] || 0.0000;
-            var finalStockLevel = closingStockMap[cleanKey] || 0.0000;
+            // 📊 1. EXTRACT SNAPSHOTS & PURCHASES FOR THE SPECIFIC INGREDIENT ROW
+            var initialStockLevel = openingStockMap[cleanKey] !== undefined ? openingStockMap[cleanKey] : 0.0000;
+            var finalStockLevel = closingStockMap[cleanKey] !== undefined 
+                ? closingStockMap[cleanKey] 
+                : (dbIng ? parseFloat(dbIng.std_inventory || 0) : 0.0000);
             var totalPurchasesVolume = item.actualQtyPurchasedConverted || 0.0000;
 
             // 🧮 2. PERPETUAL KITCHEN USE EQUATION: Real Consumption = Opening + Purchases - Closing
             var realKitchenConsumptionQty = initialStockLevel + totalPurchasesVolume - finalStockLevel;
             if (realKitchenConsumptionQty < 0) realKitchenConsumptionQty = 0.0000;
-            
-            // 🔍 TEMPORARY DIAGNOSTIC FOR COSTILLA DE RES
-if (item.name.toLowerCase().includes("costilla")) {
-    console.log("🥩 COSTILLA DE RES AUDIT:", {
-        openingStock: initialStockLevel,
-        purchasesConverted_lb: totalPurchasesVolume,
-        closingStock: finalStockLevel,
-        realConsumption_lb: realKitchenConsumptionQty,
-        theoreticalConsumption_lb: item.theoreticalQty,
-        actualCost_USD: item.actualCost,
-        stdCost_USD: stdCost
-    });
-}
-
 
             // 🪙 3. FIFO UNIT COST EVALUATION: Real cost per standard unit delivered
             var realUnitCost = totalPurchasesVolume > 0 ? (item.actualCost / totalPurchasesVolume) : stdCost;
@@ -2062,14 +2053,15 @@ if (item.name.toLowerCase().includes("costilla")) {
             var totalColor = totalVarianceFinancial >= -0.01 ? "#22c55e" : "#ef4444";
             var totalText = totalVarianceFinancial >= -0.01 ? "+$" + Math.abs(totalVarianceFinancial).toFixed(2) : "-$" + Math.abs(totalVarianceFinancial).toFixed(2);
             if (Math.abs(totalVarianceFinancial) < 0.01) { totalText = "$0.00"; totalColor = "var(--text-main)"; }
-            // Display total real kitchen consumption units calculated dynamically via our equations
-            var realConsumptionDisplayString = realKitchenConsumptionQty.toFixed(2);
 
             html += "<tr style='border-bottom:1px solid var(--border-color); color:var(--text-main);' onmouseover=\"this.style.backgroundColor='var(--bg-main)'\" onmouseout=\"this.style.backgroundColor='transparent'\">" +
                         "<td style='padding:10px; font-weight:600;'>" + item.name + "</td>" +
                         "<td style='padding:10px; text-align:center; color:var(--text-muted);'>" + item.unit + "</td>" +
                         "<td style='padding:10px; text-align:right; font-family:monospace;'>" + item.theoreticalQty.toFixed(2) + "</td>" +
-                        "<td style='padding:10px; text-align:right; font-family:monospace; font-weight:600;'>" + realConsumptionDisplayString + "</td>" +
+                        "<td style='padding:10px; text-align:right; font-family:monospace;'>" + totalPurchasesVolume.toFixed(2) + "</td>" +
+                        "<td style='padding:10px; text-align:right; font-family:monospace; color:var(--text-muted);'>" + initialStockLevel.toFixed(2) + "</td>" +
+                        "<td style='padding:10px; text-align:right; font-family:monospace; color:var(--text-muted);'>" + finalStockLevel.toFixed(2) + "</td>" +
+                        "<td style='padding:10px; text-align:right; font-family:monospace; font-weight:600;'>" + realKitchenConsumptionQty.toFixed(2) + "</td>" +
                         "<td style='padding:10px; text-align:right; font-weight:600; color:" + qtyColor + ";'>" + qtyText + "</td>" +
                         "<td style='padding:10px; text-align:right; font-weight:600; color:" + priceColor + ";'>" + priceText + "</td>" +
                         "<td style='padding:10px; text-align:right; font-weight:700; color:" + totalColor + ";'>" + totalText + "</td>" +
@@ -2078,12 +2070,9 @@ if (item.name.toLowerCase().includes("costilla")) {
         
         html += "</tbody></table></div></div>";
         resultsContainer.innerHTML = html;
-        
-        // Triggers the automated Excel/CSV file generation button underneath the KPI block
-        if (typeof injectVarianceExcelExportButton === "function") {
-            injectVarianceExcelExportButton();
-        }
+        if (typeof injectVarianceExcelExportButton === "function") injectVarianceExcelExportButton();
 
+        
     } catch (err) {
         console.error("Integrated variance processing module failure:", err);
         resultsContainer.innerHTML = "<div style='color:#ef4444; padding:15px;'>❌ Error crítico al cruzar el consumo teórico contra las facturas de compra de Supabase.</div>";
@@ -5391,19 +5380,16 @@ function exportHistoryMatrixToExcelSpreadsheet() {
     linkElement.click();
     document.body.removeChild(linkElement);
 }
-// 💾 AUTOMATED MODULE: DYNAMIC ACCELERATED EXCEL EXPORTER PIPELINE
+// 💾 AUTOMATED MODULE: DYNAMIC ACCELERATED EXCEL EXPORTER PIPELINE (10-COLUMN SYNC)
 function injectVarianceExcelExportButton() {
-    // Prevent creating duplicate buttons if the report is re-run multiple times
     if (document.getElementById("btn-export-variance-excel")) return;
 
     var targetContainer = document.getElementById("deviation-results-container");
     if (!targetContainer) return;
 
-    // Find the KPI card section or heading block to cleanly prepend our action button
     var headerCard = targetContainer.querySelector(".card");
     if (!headerCard) return;
 
-    // 1. Build the modern action button dynamically using pure JavaScript
     var exportBtn = document.createElement("button");
     exportBtn.id = "btn-export-variance-excel";
     exportBtn.style.cssText = "display: inline-flex; align-items: center; gap: 8px; margin-top: 15px; padding: 10px 16px; background-color: #16a34a; color: #ffffff; border: none; border-radius: 6px; font-size: 0.85rem; font-weight: 600; cursor: pointer; transition: background 0.2s;";
@@ -5412,7 +5398,6 @@ function injectVarianceExcelExportButton() {
     exportBtn.onmouseover = function() { this.style.backgroundColor = "#15803d"; };
     exportBtn.onmouseout = function() { this.style.backgroundColor = "#16a34a"; };
 
-    // 2. Attach the click download execution loop safely
     exportBtn.onclick = function() {
         var tableRows = targetContainer.querySelectorAll("table tbody tr");
         if (tableRows.length === 0) {
@@ -5424,30 +5409,42 @@ function injectVarianceExcelExportButton() {
         var dateTo = document.getElementById("deviation-date-to")?.value || "Fin";
         
         var csvContent = [];
-        // Semicolon separation for native, direct regional Excel activation
-        csvContent.push(["Ingrediente", "Unidad Base", "Consumo Teorico", "Compras Reales", "Desviacion Eficiencia (Uso)", "Desviacion Compra (Precio)", "Variacion Total"].join(";"));
+        csvContent.push([
+            "Ingrediente", 
+            "Unidad Base", 
+            "Consumo Teorico", 
+            "Compras Reales", 
+            "Stock Inicial", 
+            "Stock Final", 
+            "Consumo Real de Cocina", 
+            "Desviacion Eficiencia (Uso)", 
+            "Desviacion Compra (Precio)", 
+            "Variacion Total"
+        ].join(";"));
 
         tableRows.forEach(row => {
             var cells = row.querySelectorAll("td");
-            if (cells.length < 7) return;
+            if (cells.length < 10) return;
 
-            // Extract explicit data fields directly using accurate cell array index notation
             var name = cells[0].innerText.replace(/["';]/g, "").trim();
             var unit = cells[1].innerText.trim();
             var theoreticalQty = cells[2].innerText.trim();
-            
-            // Isolate layout strings to extract the core metric number if multi-unit sub-labels are present
-            var realPurchases = cells[3].innerText.split("\n")[0].split("(")[0].trim();
-            
-            var efficiencyVar = cells[4].innerText.replace(/[+$ ]/g, "").trim();
-            var priceVar = cells[5].innerText.replace(/[+$ ]/g, "").trim();
-            var totalVar = cells[6].innerText.replace(/[+$ ]/g, "").trim();
+            var realPurchases = cells[3].innerText.trim();
+            var initialStock = cells[4].innerText.trim();
+            var finalStock = cells[5].innerText.trim();
+            var realConsumption = cells[6].innerText.trim();
+            var efficiencyVar = cells[7].innerText.replace(/[+$ ]/g, "").trim();
+            var priceVar = cells[8].innerText.replace(/[+$ ]/g, "").trim();
+            var totalVar = cells[9].innerText.replace(/[+$ ]/g, "").trim();
 
             var lineData = [
                 `"${name}"`,
                 `"${unit}"`,
                 theoreticalQty,
                 realPurchases,
+                initialStock,
+                finalStock,
+                realConsumption,
                 efficiencyVar,
                 priceVar,
                 totalVar
@@ -5455,7 +5452,6 @@ function injectVarianceExcelExportButton() {
             csvContent.push(lineData.join(";"));
         });
 
-        // Use standard Spanish UTF-8 BOM byte keys to protect all custom accents and symbols from corrupting in Excel cells
         var finalCsvString = csvContent.join("\r\n");
         var excelBlob = new Blob([new Uint8Array([0xEF, 0xBB, 0xBF]), finalCsvString], { type: "text/csv;charset=utf-8;" });
         
@@ -5470,7 +5466,6 @@ function injectVarianceExcelExportButton() {
         document.body.removeChild(downloadLink);
     };
 
-    // 3. Mount the element safely into the dashboard DOM space directly below the financial KPIs
     headerCard.appendChild(exportBtn);
 }
 
