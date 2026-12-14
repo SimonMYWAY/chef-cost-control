@@ -1859,6 +1859,18 @@ async function executeDecompositionAndRender(lines, headers, idxQty, idxProd, id
                     });
                 } else {
                     var baseIng = ingMap[componentId];
+                    if (baseIng && String(baseIng.name_es || "").toLowerCase().includes("dorado")) {
+    console.log("🐟 DORADO LINE:", {
+        revoProduct: rawProd,
+        revoId: rawId,
+        qtySold: qtySold,
+        qtyPerYield: qtyNeededPerYield,
+        servings: recipeYieldServings,
+        scrapPct: scrapPct,
+        addedOz: totalTheoreticalQtyNeeded.toFixed(2)
+    });
+}
+
                     if (baseIng) {
                         var unitPrice = parseFloat(baseIng.std_cost_per_unit || baseIng.cost || 0);
                         var totalLineCost = totalTheoreticalQtyNeeded * unitPrice;
