@@ -1698,17 +1698,16 @@ async function processSalesCostDeviation() {
             var text = e.target.result;
             
             // 📡 PARALLEL ENGINE QUERY POOL: Fetches structural mappings and snapshots in one network loop
-                             var results = await Promise.all([
+                        var results = await Promise.all([
                 fetch(API_URL + "recipe_ingredients", { headers: { "apikey": API_KEY } }).then(r => r.json()),
                 fetch(API_URL + "recipes", { headers: { "apikey": API_KEY } }).then(r => r.json()),
                 fetch(API_URL + "ingredients", { headers: { "apikey": API_KEY } }).then(r => r.json()),
-                // Fetch latest snapshot on or before dateFrom
-                fetch(API_URL + `daily_stock_snapshots?snapshot_date=lte.${dateFrom}&order=snapshot_date.desc&select=ingredient_id,recorded_qty,snapshot_date`, { headers: { "apikey": API_KEY } }).then(r => r.json()),
-                // Fetch latest snapshot on or before dateTo
+                // ✅ OPENING STOCK: Strictly BEFORE dateFrom (e.g., Saturday 23:30 for a Sunday report)
+                fetch(API_URL + `daily_stock_snapshots?snapshot_date=lt.${dateFrom}&order=snapshot_date.desc&select=ingredient_id,recorded_qty,snapshot_date`, { headers: { "apikey": API_KEY } }).then(r => r.json()),
+                // ✅ CLOSING STOCK: On or before dateTo (e.g., Sunday 23:30)
                 fetch(API_URL + `daily_stock_snapshots?snapshot_date=lte.${dateTo}&order=snapshot_date.desc&select=ingredient_id,recorded_qty,snapshot_date`, { headers: { "apikey": API_KEY } }).then(r => r.json()),
                 fetch(API_URL + "supplier_formats", { headers: { "apikey": API_KEY } }).then(r => r.json())
             ]);
-
             
             var mappings = results[0];
             var recipes = results[1];
