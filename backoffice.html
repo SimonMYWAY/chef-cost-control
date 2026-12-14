@@ -4692,6 +4692,46 @@ async function broadcastActiveCalculationsToPurchaseApp() {
             console.log("✅ Core stock registers successfully decreased for all items with recorded sales consumption.");
             // =======================================================================
         }
+            // =======================================================================
+            // 📅 SNAPSHOT RETRO-SYNC: Update daily_stock_snapshots for 'dia a procesar actual'
+            // Ensures late-night / next-morning uploads from Dubai update the exact declared Nicaragua date!
+            // =======================================================================
+            if (informativeRefDate && informativeRefDate !== "Sin Fecha" && /^\d{4}-\d{2}-\d{2}$/.test(informativeRefDate)) {
+                console.log(`📅 Syncing daily_stock_snapshots for declared sales date: ${informativeRefDate}...`);
+                
+                // Build full snapshot payload for all ingredients using their post-deduction stock
+                const postDeductionStockMap = {};
+                freshIngs.forEach(ing => {
+                    postDeductionStockMap[String(ing.id)] = parseFloat(ing.std_inventory || 0);
+                });
+                itemsToDeductList.forEach(deducted => {
+                    postDeductionStockMap[String(deducted.ingredient_id)] = parseFloat(deducted.actual_std_inventory || 0);
+                });
+
+                const snapshotRowsToUpsert = freshIngs.map(ing => ({
+                    ingredient_id: ing.id,
+                    snapshot_date: informativeRefDate,
+                    recorded_qty: postDeductionStockMap[String(ing.id)]
+                }));
+
+                const snapshotUpsertRes = await fetch(API_URL + "daily_stock_snapshots?on_conflict=ingredient_id,snapshot_date", {
+                    method: "POST",
+                    headers: {
+                        "apikey": API_KEY,
+                        "Authorization": "Bearer " + API_KEY,
+                        "Content-Type": "application/json",
+                        "Prefer": "resolution=merge-duplicates"
+                    },
+                    body: JSON.stringify(snapshotRowsToUpsert)
+                });
+
+                if (snapshotUpsertRes.ok) {
+                    console.log(`✅ Retro-synced ${snapshotRowsToUpsert.length} stock snapshots to ${informativeRefDate}.`);
+                } else {
+                    const snapErr = await snapshotUpsertRes.text();
+                    console.warn("⚠️ Snapshot retro-sync warning:", snapErr);
+                }
+            }
 
 
         // 3️⃣ GROUP RUNTIME CALCULATIONS BY RESOLVED SUPPLIER [REPAIRED INGREDIENT-ONLY LOOKUP]
