@@ -4065,30 +4065,33 @@ async function processDailySalesFileIngestion(event) {
             // Track missing recipes locally during parse phase
             var missingRecipesMap = {};
 
-            function explodeRecipeUsageRecursive(recipeId, salesQty) {
+                        function explodeRecipeUsageRecursive(recipeId, salesQty) {
                 var parentRecipeId = String(recipeId).toLowerCase().trim();
+                var parentRecipeObj = recipes.find(r => String(r.id).toLowerCase().trim() === parentRecipeId);
+                var recipeYieldServings = parentRecipeObj ? (parseFloat(parentRecipeObj.servings) || 1) : 1;
+
                 mappings.forEach(mapRow => {
                     if (String(mapRow.recipe_id).toLowerCase().trim() === parentRecipeId) {
                         var ingId = String(mapRow.ingredient_id).toLowerCase().trim();
                         var weightPerPortion = parseFloat(mapRow.quantity) || 0;
                         var scrapPct = parseFloat(mapRow.scrap_percentage || mapRow.scrap || 0);
                         
-                        var baseConsumption = weightPerPortion * salesQty * (1 + (scrapPct / 100));
+                        // ✅ Matches Variance Engine: divides by servings and applies scrap factor
+                        var baseConsumption = (weightPerPortion / recipeYieldServings) * salesQty * (1 + (scrapPct / 100));
                         var subRecipeFound = recipes.find(r => String(r.id).toLowerCase().trim() === ingId);
                         var hasChildLines = mappings.some(m => String(m.recipe_id).toLowerCase().trim() === ingId);
 
                         if (subRecipeFound && hasChildLines) {
-                            explodeRecipeUsageRecursive(subRecipeFound.id, baseConsumption);
+                            // Pass raw scaled proportion without double-applying scrap on sub-recipe container
+                            var subRecipeMultiplier = (weightPerPortion / recipeYieldServings) * salesQty;
+                            explodeRecipeUsageRecursive(subRecipeFound.id, subRecipeMultiplier);
                         } else {
-                            if (GLOBAL_DAILY_CONSUMPTION_LEDGER[ingId] !== undefined) {
-                                GLOBAL_DAILY_CONSUMPTION_LEDGER[ingId] += baseConsumption;
-                            } else {
-                                GLOBAL_DAILY_CONSUMPTION_LEDGER[ingId] = baseConsumption;
-                            }
+                            GLOBAL_DAILY_CONSUMPTION_LEDGER[ingId] = (GLOBAL_DAILY_CONSUMPTION_LEDGER[ingId] || 0.0) + baseConsumption;
                         }
                     }
                 });
             }
+
 
             // Loop: Core Parsing & Missing Recipe Catching Firewalls
             for (var l = 1; l < lines.length; l++) {
@@ -4137,7 +4140,9 @@ async function processDailySalesFileIngestion(event) {
             let missingLogisticalFormatsCount = 0;
 
             ingredients.forEach(ing => {
-                var usageToday = GLOBAL_DAILY_CONSUMPTION_LEDGER[String(ing.id)] || 0.0;
+                var cleanIngKey = String(ing.id).toLowerCase().trim();
+                var usageToday = GLOBAL_DAILY_CONSUMPTION_LEDGER[cleanIngKey] || 0.0;
+
                 var currentStock = parseFloat(ing.std_inventory || 0);
                 var pointOfOrder = parseFloat(ing.point_of_order || 0);
                 var stockMax = parseFloat(ing.stock_max || 0);
@@ -4619,15 +4624,13 @@ async function broadcastActiveCalculationsToPurchaseApp() {
             const itemsToDeductList = [];
 
             // 🔄 CORRECTED SNAPSHOT CORNERSTONE: Iterate over the MASTER database records, NOT the filtered staging array!
-            freshIngs.forEach(ing => {
+                        freshIngs.forEach(ing => {
                 var ingIdStr = String(ing.id);
-                // Check our global in-memory recipe exploder matrix for recorded usage today
-                var usageToday = GLOBAL_DAILY_CONSUMPTION_LEDGER[ingIdStr] || 0.0;
+                var cleanIngKey = ingIdStr.toLowerCase().trim();
+                var usageToday = GLOBAL_DAILY_CONSUMPTION_LEDGER[cleanIngKey] || 0.0;
                 
                 if (usageToday > 0) {
                     var currentLiveStock = latestStockMap[ingIdStr] || 0;
-                    
-                    // Deduct exact net recipe units (without scrap factor buffers)
                     var projectedStockAfterSales = currentLiveStock - usageToday;
                     if (projectedStockAfterSales < 0) projectedStockAfterSales = 0.00;
 
