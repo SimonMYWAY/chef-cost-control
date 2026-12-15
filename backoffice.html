@@ -1953,7 +1953,7 @@ async function executeDecompositionAndRender(lines, headers, idxQty, idxProd, id
         }
 
 
-        // Re-compile working data arrays to calculate side-by-side variances
+                // Re-compile working data arrays to calculate side-by-side variances
         var itemsArray = [];
         for (var k in theoreticalUsage) { itemsArray.push(theoreticalUsage[k]); }
         
@@ -1978,32 +1978,101 @@ async function executeDecompositionAndRender(lines, headers, idxQty, idxProd, id
         });
 
         itemsArray.sort((a,b) => b.theoreticalCost - a.theoreticalCost); // Order by top expenditures
-        
-        // 3. Output Matrix Dashboard Builder: Compiles true financial cost variance cards
-        var financialVarianceTotal = totalRealInvoiceSpending - totalTheoreticalSalesCost;
-        var varianceColor = financialVarianceTotal <= 0 ? "#22c55e" : "#ef4444";
-        var varianceLabelPrefix = financialVarianceTotal <= 0 ? "Ahorro/Eficiencia: -" : "Pérdida/Desviación: +";
+
+        // 3. Calculate Row Variances & Exact Accumulators First so Top Cards Reconcile 100%
+        var sumRowEfficiencyVariance = 0;
+        var sumRowPriceVariance = 0;
+        var sumRowTotalVariance = 0;
+        var totalRealConsumptionCostUSD = 0;
+        var tableRowsHtml = "";
+
+        itemsArray.forEach(function(item) {
+            var cleanKey = String(item.id).toLowerCase().trim();
+            var dbIng = ingMap[cleanKey];
+            var stdCost = dbIng ? (parseFloat(dbIng.std_cost_per_unit || dbIng.cost) || 0) : 0;
+            
+            if (stdCost === 0 && item.theoreticalQty > 0) stdCost = item.theoreticalCost / item.theoreticalQty;
+            
+            // Extract Snapshots & Purchases for the specific ingredient row
+            var initialStockLevel = openingStockMap[cleanKey] !== undefined ? openingStockMap[cleanKey] : 0.0000;
+            var finalStockLevel = closingStockMap[cleanKey] !== undefined 
+                ? closingStockMap[cleanKey] 
+                : (dbIng ? parseFloat(dbIng.std_inventory || 0) : 0.0000);
+            var totalPurchasesVolume = item.actualQtyPurchasedConverted || 0.0000;
+
+            // Perpetual Kitchen Use Equation: Real Consumption = Opening + Purchases - Closing
+            var realKitchenConsumptionQty = initialStockLevel + totalPurchasesVolume - finalStockLevel;
+            if (realKitchenConsumptionQty < 0) realKitchenConsumptionQty = 0.0000;
+
+            // FIFO Unit Cost Evaluation: Real cost per standard unit delivered
+            var realUnitCost = totalPurchasesVolume > 0 ? (item.actualCost / totalPurchasesVolume) : stdCost;
+            
+            // Usage/Efficiency Variance = (Theoretical Quantity - Actual Kitchen Use) * Standard Price Cost
+            var qtyVarianceFinancial = (item.theoreticalQty - realKitchenConsumptionQty) * stdCost;
+            
+            // Price Variance = (Standard Cost Price - Real Cost Paid per Unit) * Real Quantity Purchased Converted
+            var priceVarianceFinancial = (stdCost - realUnitCost) * totalPurchasesVolume;
+            var totalVarianceFinancial = qtyVarianceFinancial + priceVarianceFinancial;
+
+            // Accumulate exact row totals for the top KPI summary cards
+            sumRowEfficiencyVariance += qtyVarianceFinancial;
+            sumRowPriceVariance += priceVarianceFinancial;
+            sumRowTotalVariance += totalVarianceFinancial;
+            totalRealConsumptionCostUSD += (item.theoreticalCost - totalVarianceFinancial);
+
+            var qtyColor = qtyVarianceFinancial >= -0.01 ? "#22c55e" : "#ef4444";
+            var qtyText = qtyVarianceFinancial >= -0.01 ? "+$" + Math.abs(qtyVarianceFinancial).toFixed(2) : "-$" + Math.abs(qtyVarianceFinancial).toFixed(2);
+            if (Math.abs(qtyVarianceFinancial) < 0.01) { qtyText = "$0.00"; qtyColor = "var(--text-main)"; }
+            
+            var priceColor = priceVarianceFinancial >= -0.01 ? "#22c55e" : "#ef4444";
+            var priceText = priceVarianceFinancial >= -0.01 ? "+$" + Math.abs(priceVarianceFinancial).toFixed(2) : "-$" + Math.abs(priceVarianceFinancial).toFixed(2);
+            if (Math.abs(priceVarianceFinancial) < 0.01) { priceText = "$0.00"; priceColor = "var(--text-main)"; }
+            
+            var totalColor = totalVarianceFinancial >= -0.01 ? "#22c55e" : "#ef4444";
+            var totalText = totalVarianceFinancial >= -0.01 ? "+$" + Math.abs(totalVarianceFinancial).toFixed(2) : "-$" + Math.abs(totalVarianceFinancial).toFixed(2);
+            if (Math.abs(totalVarianceFinancial) < 0.01) { totalText = "$0.00"; totalColor = "var(--text-main)"; }
+
+            tableRowsHtml += "<tr style='border-bottom:1px solid var(--border-color); color:var(--text-main);' onmouseover=\"this.style.backgroundColor='var(--bg-main)'\" onmouseout=\"this.style.backgroundColor='transparent'\">" +
+                        "<td style='padding:10px; font-weight:600;'>" + item.name + "</td>" +
+                        "<td style='padding:10px; text-align:center; color:var(--text-muted);'>" + item.unit + "</td>" +
+                        "<td style='padding:10px; text-align:right; font-family:monospace;'>" + item.theoreticalQty.toFixed(2) + "</td>" +
+                        "<td style='padding:10px; text-align:right; font-family:monospace;'>" + totalPurchasesVolume.toFixed(2) + "</td>" +
+                        "<td style='padding:10px; text-align:right; font-family:monospace; color:var(--text-muted);'>" + initialStockLevel.toFixed(2) + "</td>" +
+                        "<td style='padding:10px; text-align:right; font-family:monospace; color:var(--text-muted);'>" + finalStockLevel.toFixed(2) + "</td>" +
+                        "<td style='padding:10px; text-align:right; font-family:monospace; font-weight:600;'>" + realKitchenConsumptionQty.toFixed(2) + "</td>" +
+                        "<td style='padding:10px; text-align:right; font-weight:600; color:" + qtyColor + ";'>" + qtyText + "</td>" +
+                        "<td style='padding:10px; text-align:right; font-weight:600; color:" + priceColor + ";'>" + priceText + "</td>" +
+                        "<td style='padding:10px; text-align:right; font-weight:700; color:" + totalColor + ";'>" + totalText + "</td>" +
+                    "</tr>";
+        });
+        // 4. Build Top KPI Summary Cards Using Exact Row Sums
+        var isNetSaving = sumRowTotalVariance >= -0.01;
+        var varianceColor = Math.abs(sumRowTotalVariance) < 0.01 ? "var(--text-main)" : (isNetSaving ? "#22c55e" : "#ef4444");
+        var varianceLabelPrefix = Math.abs(sumRowTotalVariance) < 0.01 ? "Balance Neutro:" : (isNetSaving ? "Ahorro / Eficiencia Neta:" : "Pérdida / Desviación Neta:");
+        var varianceFormatted = Math.abs(sumRowTotalVariance) < 0.01 ? "$0.00" : ((isNetSaving ? "+$" : "-$") + Math.abs(sumRowTotalVariance).toFixed(2));
 
         var html = "<div class='card' style='margin-top:20px; text-align:left; background-color:var(--bg-surface); border:1px solid var(--border-color);'>" +
                    "<h4>Balance de Desviaciones de Costo (" + dateFrom + " al " + dateTo + ")</h4>" +
                    
-                   "<div style='display:flex; gap:15px; margin: 15px 0;'>" +
-                       "<div style='flex:1; padding:12px; background-color:rgba(0,122,251,0.05); border-left:4px solid #007afb; border-radius:4px;'>" +
+                   "<div style='display:flex; flex-wrap:wrap; gap:15px; margin: 15px 0;'>" +
+                       "<div style='flex:1; min-width:180px; padding:12px; background-color:rgba(0,122,251,0.05); border-left:4px solid #007afb; border-radius:4px;'>" +
                            "<div style='font-size:0.75rem; text-transform:uppercase; font-weight:700; color:var(--text-muted);'>Costo Teórico (Ventas)</div>" +
                            "<div style='font-size:1.2rem; font-weight:700; color:var(--text-main); margin-top:4px;'>$" + totalTheoreticalSalesCost.toFixed(2) + "</div>" +
                        "</div>" +
-                       "<div style='flex:1; padding:12px; background-color:rgba(142,142,147,0.05); border-left:4px solid #8e8e93; border-radius:4px;'> " +
-                           "<div style='font-size:0.75rem; text-transform:uppercase; font-weight:700; color:var(--text-muted);'>Costo Real (Facturas WhatsApp)</div>" +
-                           "<div style='font-size:1.2rem; font-weight:700; color:var(--text-main); margin-top:4px;'>$" + totalRealInvoiceSpending.toFixed(2) + "</div>" +
+                       "<div style='flex:1; min-width:180px; padding:12px; background-color:rgba(142,142,147,0.05); border-left:4px solid #8e8e93; border-radius:4px;'>" +
+                           "<div style='font-size:0.75rem; text-transform:uppercase; font-weight:700; color:var(--text-muted);'>Costo Real Consumido</div>" +
+                           "<div style='font-size:1.2rem; font-weight:700; color:var(--text-main); margin-top:4px;'>$" + totalRealConsumptionCostUSD.toFixed(2) + "</div>" +
+                           "<div style='font-size:0.72rem; color:var(--text-muted); margin-top:2px;'>Compras Facturadas: $" + totalRealInvoiceSpending.toFixed(2) + "</div>" +
                        "</div>" +
-                       "<div style='flex:1; padding:12px; background-color:" + varianceColor + "15; border-left:4px solid " + varianceColor + "; border-radius:4px;'> " +
+                       "<div style='flex:1; min-width:180px; padding:12px; background-color:" + (Math.abs(sumRowTotalVariance) < 0.01 ? "rgba(142,142,147,0.05)" : varianceColor + "15") + "; border-left:4px solid " + varianceColor + "; border-radius:4px;'>" +
                            "<div style='font-size:0.75rem; text-transform:uppercase; font-weight:700; color:" + varianceColor + ";'>" + varianceLabelPrefix + "</div>" +
-                           "<div style='font-size:1.2rem; font-weight:700; color:" + varianceColor + "; margin-top:4px;'>$" + Math.abs(financialVarianceTotal).toFixed(2) + "</div>" +
+                           "<div style='font-size:1.2rem; font-weight:700; color:" + varianceColor + "; margin-top:4px;'>" + varianceFormatted + "</div>" +
+                           "<div style='font-size:0.72rem; color:var(--text-muted); margin-top:2px;'>Uso: " + (sumRowEfficiencyVariance >= 0 ? "+$" : "-$") + Math.abs(sumRowEfficiencyVariance).toFixed(2) + " | Precio: " + (sumRowPriceVariance >= 0 ? "+$" : "-$") + Math.abs(sumRowPriceVariance).toFixed(2) + "</div>" +
                        "</div>" +
                    "</div>";
                    
         if (unmatchedSalesCount > 0) {
-            html += "<div style='margin-bottom:15px; padding:10px; background-color:rgba(245,158,11,0.1); border-left:4px solid #f59e0b; color:#b45309; font-size:0.85rem; border-radius:4px;'> " +
+            html += "<div style='margin-bottom:15px; padding:10px; background-color:rgba(245,158,11,0.1); border-left:4px solid #f59e0b; color:#b45309; font-size:0.85rem; border-radius:4px;'>" +
                         "⚠️ Nota: Se saltaron " + unmatchedSalesCount + " productos del CSV por falta de receta maestra asociada." +
                     "</div>";
         }
@@ -2023,67 +2092,11 @@ async function executeDecompositionAndRender(lines, headers, idxQty, idxProd, id
                             "<th style='text-align:right; padding:10px;'>Variación Total</th>" +
                         "</tr>" +
                     "</thead>" +
-                    "<tbody>";
+                    "<tbody>" + tableRowsHtml + "</tbody></table></div></div>";
 
-        itemsArray.forEach(function(item) {
-            var cleanKey = String(item.id).toLowerCase().trim();
-            var dbIng = ingMap[cleanKey];
-            var stdCost = dbIng ? (parseFloat(dbIng.std_cost_per_unit || dbIng.cost) || 0) : 0;
-            
-            if (stdCost === 0 && item.theoreticalQty > 0) stdCost = item.theoreticalCost / item.theoreticalQty;
-            
-            // 📊 1. EXTRACT SNAPSHOTS & PURCHASES FOR THE SPECIFIC INGREDIENT ROW
-            var initialStockLevel = openingStockMap[cleanKey] !== undefined ? openingStockMap[cleanKey] : 0.0000;
-            var finalStockLevel = closingStockMap[cleanKey] !== undefined 
-                ? closingStockMap[cleanKey] 
-                : (dbIng ? parseFloat(dbIng.std_inventory || 0) : 0.0000);
-            var totalPurchasesVolume = item.actualQtyPurchasedConverted || 0.0000;
-
-            // 🧮 2. PERPETUAL KITCHEN USE EQUATION: Real Consumption = Opening + Purchases - Closing
-            var realKitchenConsumptionQty = initialStockLevel + totalPurchasesVolume - finalStockLevel;
-            if (realKitchenConsumptionQty < 0) realKitchenConsumptionQty = 0.0000;
-
-            // 🪙 3. FIFO UNIT COST EVALUATION: Real cost per standard unit delivered
-            var realUnitCost = totalPurchasesVolume > 0 ? (item.actualCost / totalPurchasesVolume) : stdCost;
-            
-            // Usage/Efficiency Variance = (Theoretical Quantity - Actual Kitchen Use) * Standard Price Cost
-            var qtyVarianceFinancial = (item.theoreticalQty - realKitchenConsumptionQty) * stdCost;
-            
-            // Price Variance = (Standard Cost Price - Real Cost Paid per Unit) * Real Quantity Purchased Converted
-            var priceVarianceFinancial = (stdCost - realUnitCost) * totalPurchasesVolume;
-            var totalVarianceFinancial = qtyVarianceFinancial + priceVarianceFinancial;
-
-            var qtyColor = qtyVarianceFinancial >= -0.01 ? "#22c55e" : "#ef4444";
-            var qtyText = qtyVarianceFinancial >= -0.01 ? "+$" + Math.abs(qtyVarianceFinancial).toFixed(2) : "-$" + Math.abs(qtyVarianceFinancial).toFixed(2);
-            if (Math.abs(qtyVarianceFinancial) < 0.01) { qtyText = "$0.00"; qtyColor = "var(--text-main)"; }
-            
-            var priceColor = priceVarianceFinancial >= -0.01 ? "#22c55e" : "#ef4444";
-            var priceText = priceVarianceFinancial >= -0.01 ? "+$" + Math.abs(priceVarianceFinancial).toFixed(2) : "-$" + Math.abs(priceVarianceFinancial).toFixed(2);
-            if (Math.abs(priceVarianceFinancial) < 0.01) { priceText = "$0.00"; priceColor = "var(--text-main)"; }
-            
-            var totalColor = totalVarianceFinancial >= -0.01 ? "#22c55e" : "#ef4444";
-            var totalText = totalVarianceFinancial >= -0.01 ? "+$" + Math.abs(totalVarianceFinancial).toFixed(2) : "-$" + Math.abs(totalVarianceFinancial).toFixed(2);
-            if (Math.abs(totalVarianceFinancial) < 0.01) { totalText = "$0.00"; totalColor = "var(--text-main)"; }
-
-            html += "<tr style='border-bottom:1px solid var(--border-color); color:var(--text-main);' onmouseover=\"this.style.backgroundColor='var(--bg-main)'\" onmouseout=\"this.style.backgroundColor='transparent'\">" +
-                        "<td style='padding:10px; font-weight:600;'>" + item.name + "</td>" +
-                        "<td style='padding:10px; text-align:center; color:var(--text-muted);'>" + item.unit + "</td>" +
-                        "<td style='padding:10px; text-align:right; font-family:monospace;'>" + item.theoreticalQty.toFixed(2) + "</td>" +
-                        "<td style='padding:10px; text-align:right; font-family:monospace;'>" + totalPurchasesVolume.toFixed(2) + "</td>" +
-                        "<td style='padding:10px; text-align:right; font-family:monospace; color:var(--text-muted);'>" + initialStockLevel.toFixed(2) + "</td>" +
-                        "<td style='padding:10px; text-align:right; font-family:monospace; color:var(--text-muted);'>" + finalStockLevel.toFixed(2) + "</td>" +
-                        "<td style='padding:10px; text-align:right; font-family:monospace; font-weight:600;'>" + realKitchenConsumptionQty.toFixed(2) + "</td>" +
-                        "<td style='padding:10px; text-align:right; font-weight:600; color:" + qtyColor + ";'>" + qtyText + "</td>" +
-                        "<td style='padding:10px; text-align:right; font-weight:600; color:" + priceColor + ";'>" + priceText + "</td>" +
-                        "<td style='padding:10px; text-align:right; font-weight:700; color:" + totalColor + ";'>" + totalText + "</td>" +
-                    "</tr>";
-        });
-        
-        html += "</tbody></table></div></div>";
         resultsContainer.innerHTML = html;
         if (typeof injectVarianceExcelExportButton === "function") injectVarianceExcelExportButton();
 
-        
     } catch (err) {
         console.error("Integrated variance processing module failure:", err);
         resultsContainer.innerHTML = "<div style='color:#ef4444; padding:15px;'>❌ Error crítico al cruzar el consumo teórico contra las facturas de compra de Supabase.</div>";
@@ -4090,15 +4103,7 @@ async function processDailySalesFileIngestion(event) {
                         // 🔍 Diagnostic trace for Langosta & Filete de Dorado (safely inside mappings.forEach)
                         var targetIngObj = ingredients.find(i => String(i.id).toLowerCase().trim() === ingId);
                         if (targetIngObj && (String(targetIngObj.name_es || "").toLowerCase().includes("langosta") || String(targetIngObj.name_es || "").toLowerCase().includes("dorado"))) {
-                            console.log("🔍 DEDUCTION TRACE:", {
-                                ingredient: targetIngObj.name_es,
-                                parentRecipe: parentRecipeObj.name,
-                                salesQty: salesQty,
-                                weightPerPortion: weightPerPortion,
-                                servings: recipeYieldServings,
-                                scrapPct: scrapPct,
-                                calculatedDeduction: baseConsumption
-                            });
+                            
                         }
 
                         if (subRecipeFound && hasChildLines) {
