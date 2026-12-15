@@ -4687,19 +4687,17 @@ async function broadcastActiveCalculationsToPurchaseApp() {
                 });
             });
 
-            // Wait for all inventory adjustments to resolve simultaneously over the wire
+                      // Wait for all inventory adjustments to resolve simultaneously over the wire
             await Promise.all(inventorySyncPromises);
             console.log("✅ Core stock registers successfully decreased for all items with recorded sales consumption.");
-            // =======================================================================
-        }
+
             // =======================================================================
             // 📅 SNAPSHOT RETRO-SYNC: Update daily_stock_snapshots for 'dia a procesar actual'
-            // Ensures late-night / next-morning uploads from Dubai update the exact declared Nicaragua date!
+            // (Must stay INSIDE 'if (freshIngredientsRes.ok)' so freshIngs & itemsToDeductList are in scope!)
             // =======================================================================
             if (informativeRefDate && informativeRefDate !== "Sin Fecha" && /^\d{4}-\d{2}-\d{2}$/.test(informativeRefDate)) {
                 console.log(`📅 Syncing daily_stock_snapshots for declared sales date: ${informativeRefDate}...`);
                 
-                // Build full snapshot payload for all ingredients using their post-deduction stock
                 const postDeductionStockMap = {};
                 freshIngs.forEach(ing => {
                     postDeductionStockMap[String(ing.id)] = parseFloat(ing.std_inventory || 0);
@@ -4732,7 +4730,7 @@ async function broadcastActiveCalculationsToPurchaseApp() {
                     console.warn("⚠️ Snapshot retro-sync warning:", snapErr);
                 }
             }
-
+        } // 👈 THIS CLOSING BRACE FOR 'if (freshIngredientsRes.ok)' MUST BE HERE (AT THE END)
 
         // 3️⃣ GROUP RUNTIME CALCULATIONS BY RESOLVED SUPPLIER [REPAIRED INGREDIENT-ONLY LOOKUP]
         var supplierGroups = {};
