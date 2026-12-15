@@ -4068,7 +4068,14 @@ async function processDailySalesFileIngestion(event) {
                         function explodeRecipeUsageRecursive(recipeId, salesQty) {
                 var parentRecipeId = String(recipeId).toLowerCase().trim();
                 var parentRecipeObj = recipes.find(r => String(r.id).toLowerCase().trim() === parentRecipeId);
-                var recipeYieldServings = parentRecipeObj ? (parseFloat(parentRecipeObj.servings) || 1) : 1;
+                if (!parentRecipeObj) return;
+
+                // 🛡️ Skip deactivated/soft-deleted recipes (matches Variance Engine!)
+                var parentMult = parentRecipeObj.locked_multiplier !== null && parentRecipeObj.locked_multiplier !== undefined 
+                    ? parseFloat(parentRecipeObj.locked_multiplier) : 1.0;
+                if (parentMult === 0.0 || parentMult === -9.0) return;
+
+                var recipeYieldServings = parseFloat(parentRecipeObj.servings) || 1;
 
                 mappings.forEach(mapRow => {
                     if (String(mapRow.recipe_id).toLowerCase().trim() === parentRecipeId) {
@@ -4076,13 +4083,25 @@ async function processDailySalesFileIngestion(event) {
                         var weightPerPortion = parseFloat(mapRow.quantity) || 0;
                         var scrapPct = parseFloat(mapRow.scrap_percentage || mapRow.scrap || 0);
                         
-                        // ✅ Matches Variance Engine: divides by servings and applies scrap factor
                         var baseConsumption = (weightPerPortion / recipeYieldServings) * salesQty * (1 + (scrapPct / 100));
                         var subRecipeFound = recipes.find(r => String(r.id).toLowerCase().trim() === ingId);
                         var hasChildLines = mappings.some(m => String(m.recipe_id).toLowerCase().trim() === ingId);
 
+                        // 🔍 Diagnostic trace for Langosta & Filete de Dorado (safely inside mappings.forEach)
+                        var targetIngObj = ingredients.find(i => String(i.id).toLowerCase().trim() === ingId);
+                        if (targetIngObj && (String(targetIngObj.name_es || "").toLowerCase().includes("langosta") || String(targetIngObj.name_es || "").toLowerCase().includes("dorado"))) {
+                            console.log("🔍 DEDUCTION TRACE:", {
+                                ingredient: targetIngObj.name_es,
+                                parentRecipe: parentRecipeObj.name,
+                                salesQty: salesQty,
+                                weightPerPortion: weightPerPortion,
+                                servings: recipeYieldServings,
+                                scrapPct: scrapPct,
+                                calculatedDeduction: baseConsumption
+                            });
+                        }
+
                         if (subRecipeFound && hasChildLines) {
-                            // Pass raw scaled proportion without double-applying scrap on sub-recipe container
                             var subRecipeMultiplier = (weightPerPortion / recipeYieldServings) * salesQty;
                             explodeRecipeUsageRecursive(subRecipeFound.id, subRecipeMultiplier);
                         } else {
@@ -4091,7 +4110,6 @@ async function processDailySalesFileIngestion(event) {
                     }
                 });
             }
-
 
             // Loop: Core Parsing & Missing Recipe Catching Firewalls
             for (var l = 1; l < lines.length; l++) {
