@@ -5032,19 +5032,28 @@ async function launchNewMonthlyInventorySession() {
     }
 }
 
-// 🌟 TASK 2: FINALIZE AND COMMIT STAGED VALUES TO MAIN ENGINE DISK (HIGH-PERFORMANCE BATCH EDITION)
+// 🌟 TASK 2: FINALIZE AND COMMIT STAGED VALUES TO MAIN ENGINE DISK + SYNC DAILY_STOCK_SNAPSHOTS
 async function finalizeAndCommitActiveInventorySession(sessionId) {
-    if (!confirm("🔒 ¿Está seguro de cerrar y consolidar definitivamente este inventario?\n\nAl confirmar, las cantidades de conteo real verificadas se copiarán directamente en sus registros de stock actuales y se desbloquearán las actividades de compras del día.")) {
+    if (!confirm("🔒 ¿Está seguro de cerrar y consolidar definitivamente este inventario?\n\nAl confirmar, las cantidades de conteo real verificadas se copiarán directamente en sus registros de stock actuales, se actualizará el snapshot histórico de esa fecha y se desbloquearán las actividades de compras.")) {
         return;
     }
 
     try {
-        console.log(`📡 Fetching verified counts from staging matrix table for session: ${sessionId}`);
+        console.log(`📡 Fetching session metadata & verified counts for session: ${sessionId}`);
         const headers = { 
             "apikey": API_KEY, 
             "Authorization": "Bearer " + API_KEY, 
             "Content-Type": "application/json" 
         };
+
+        // STEP A0: Fetch the exact session_date (YYYY-MM-DD) declared when the physical count was initiated
+        const sessionMetaRes = await fetch(API_URL + `inventory_sessions?id=eq.${sessionId}&select=session_date`, {
+            headers: { "apikey": API_KEY }
+        });
+        const sessionMetaArr = await sessionMetaRes.json();
+        const declaredInventoryDate = (Array.isArray(sessionMetaArr) && sessionMetaArr.length > 0) 
+            ? sessionMetaArr[0].session_date 
+            : null;
 
         // STEP A1: Download all counts captured inside your staging tracks (1 Network Request)
         const countsRes = await fetch(API_URL + `inventory_counts?session_id=eq.${sessionId}`, { headers: { "apikey": API_KEY } });
@@ -5059,7 +5068,6 @@ async function finalizeAndCommitActiveInventorySession(sessionId) {
             });
             const allIngredients = await ingredientRes.json();
             
-            // Map ingredients into a blazing-fast O(1) memory lookup table
             const conversionMap = {};
             if (Array.isArray(allIngredients)) {
                 allIngredients.forEach(ing => {
@@ -5067,29 +5075,56 @@ async function finalizeAndCommitActiveInventorySession(sessionId) {
                 });
             }
 
-            // STEP A3: Prepare and fire all update promises concurrently via the network pipeline
-            const updatePromises = stagedCounts.map(countRecord => {
+            // Build standardized list so BOTH ingredients.std_inventory AND daily_stock_snapshots get identical values
+            const finalizedStockList = stagedCounts.map(countRecord => {
                 const conversionMultiplier = conversionMap[countRecord.ingredient_id] || 1;
                 let standardizedQty = parseFloat(countRecord.real_qty_base) * conversionMultiplier;
 
-                // Enforce our strict NUMERIC(10,4) safety ceiling guards
                 if (standardizedQty > 999999.9999) {
                     standardizedQty = 999999.9999;
                 } else if (isNaN(standardizedQty) || standardizedQty < 0) {
                     standardizedQty = 0;
                 }
 
-                // Fire the fetch payload but do NOT await it sequentially. Return the promise.
-                return fetch(API_URL + `ingredients?id=eq.${countRecord.ingredient_id}`, {
-                    method: "PATCH",
-                    headers: headers,
-                    body: JSON.stringify({ std_inventory: standardizedQty }) 
-                });
+                return {
+                    ingredient_id: countRecord.ingredient_id,
+                    standardizedQty: standardizedQty
+                };
             });
 
-            // Wait for all 215 rows to resolve at the exact same time over the wire
+            // STEP A3: Update ingredients.std_inventory concurrently
+            const updatePromises = finalizedStockList.map(item =>
+                fetch(API_URL + `ingredients?id=eq.${item.ingredient_id}`, {
+                    method: "PATCH",
+                    headers: headers,
+                    body: JSON.stringify({ std_inventory: item.standardizedQty }) 
+                })
+            );
+
             console.log(`⚡ Dispatching batch synchronization pipeline concurrently...`);
             await Promise.all(updatePromises);
+
+            // STEP A4: Upsert exact physical counts into daily_stock_snapshots for 'session_date'
+            if (declaredInventoryDate && /^\d{4}-\d{2}-\d{2}$/.test(declaredInventoryDate)) {
+                console.log(`📅 Syncing physical inventory snapshot into daily_stock_snapshots for date: ${declaredInventoryDate}...`);
+                const snapshotPayload = finalizedStockList.map(item => ({
+                    ingredient_id: item.ingredient_id,
+                    snapshot_date: declaredInventoryDate,
+                    recorded_qty: item.standardizedQty
+                }));
+
+                const snapUpsertRes = await fetch(API_URL + `daily_stock_snapshots?on_conflict=ingredient_id,snapshot_date`, {
+                    method: "POST",
+                    headers: { ...headers, "Prefer": "resolution=merge-duplicates" },
+                    body: JSON.stringify(snapshotPayload)
+                });
+
+                if (!snapUpsertRes.ok) {
+                    console.warn("⚠️ Warning: Failed to upsert physical inventory snapshot:", await snapUpsertRes.text());
+                } else {
+                    console.log(`✅ Physical inventory snapshot locked onto ${declaredInventoryDate} in daily_stock_snapshots.`);
+                }
+            }
         }
 
         // STEP B: Close the active session tracker row state
@@ -5099,7 +5134,7 @@ async function finalizeAndCommitActiveInventorySession(sessionId) {
             body: JSON.stringify({ status: "closed" })
         });
 
-        alert("🔒 ¡Inventario consolidado y guardado con éxito! Registros maestros actualizados y operaciones de compras desbloqueadas.");
+        alert(`🔒 ¡Inventario consolidado y guardado con éxito para la fecha ${declaredInventoryDate || ""}! Registros maestros y snapshot histórico actualizados.`);
         
         // Hot reload view tracking grids to return back to open dates selection window
         checkLiveInventorySessionStatusFromServer();
