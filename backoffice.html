@@ -1953,13 +1953,22 @@ async function executeDecompositionAndRender(lines, headers, idxQty, idxProd, id
         }
 
 
-                // Re-compile working data arrays to calculate side-by-side variances
+                // 🛡️ FILTER OUT TIER 2 / SUB-RECIPE PRODUCTS
+        var tier2RecipeIds = {};
+        Object.keys(recMapById).forEach(rId => { tier2RecipeIds[rId] = true; });
+        mappings.forEach(m => { tier2RecipeIds[String(m.recipe_id).toLowerCase().trim()] = true; });
+
+        // Re-compile working data arrays to calculate side-by-side variances (excluding Tier 2 prep items)
         var itemsArray = [];
-        for (var k in theoreticalUsage) { itemsArray.push(theoreticalUsage[k]); }
+        for (var k in theoreticalUsage) {
+            if (!tier2RecipeIds[k]) {
+                itemsArray.push(theoreticalUsage[k]);
+            }
+        }
         
-        // Ensure any ingredient present in the snapshots cache but not sold/purchased is captured
+        // Ensure any raw ingredient present in the snapshots cache (and NOT a Tier 2 sub-recipe) is captured
         Object.keys(openingStockMap).forEach(snapIngId => {
-            if (!theoreticalUsage[snapIngId]) {
+            if (!theoreticalUsage[snapIngId] && !tier2RecipeIds[snapIngId]) {
                 var dbIng = ingMap[snapIngId];
                 if (dbIng) {
                     var node = {
