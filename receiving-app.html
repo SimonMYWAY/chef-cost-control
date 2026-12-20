@@ -264,7 +264,7 @@ async function loadReceivingDashboard() {
     }
 }
 
-// 🎨 UI RENDER PATTERN: Draws cards splits cleanly into Pending vs History [PART 2 OF 2]
+// 🎨 UI RENDER PATTERN: Draws cards split cleanly into Pending vs History (SORTED BY APPROVAL DATE DESC)
 function renderDashboardGrids() {
     const pendingGrid = document.getElementById("pending-grid");
     const historyGrid = document.getElementById("history-grid");
@@ -276,7 +276,25 @@ function renderDashboardGrids() {
     let pendingCount = 0; 
     let historyCount = 0;
 
-    MASTER_ORDERS_CACHE.forEach(function(order) {
+    // Sort orders: Pending by dispatch date (newest first), History by approval date 'received_at' (newest first)
+    const sortedOrders = [...MASTER_ORDERS_CACHE].sort(function(a, b) {
+        const aReceived = a.status === "received";
+        const bReceived = b.status === "received";
+
+        if (aReceived && bReceived) {
+            const timeA = new Date(a.received_at || a.created_at || 0).getTime();
+            const timeB = new Date(b.received_at || b.created_at || 0).getTime();
+            return timeB - timeA; // Newest approval first
+        }
+        if (!aReceived && !bReceived) {
+            const timeA = new Date(a.created_at || 0).getTime();
+            const timeB = new Date(b.created_at || 0).getTime();
+            return timeB - timeA; // Newest dispatched order first
+        }
+        return aReceived ? 1 : -1;
+    });
+
+    sortedOrders.forEach(function(order) {
         const isReceived = order.status === "received";
         let itemsHtml = "";
         
@@ -285,10 +303,9 @@ function renderDashboardGrids() {
                 ? item.quantity_delivered 
                 : item.quantity_ordered;
                 
-            // 🪙 THE THREE-PARAMETER CALCULATION MATRIX (USD to C\$ Córdoba conversion)
+            // 🪙 THE THREE-PARAMETER CALCULATION MATRIX (USD to C$ Córdoba conversion)
             let masterStdCostUSD = 0;
             
-            // 🎯 FIXED TARGET LOOKUP: Forcefully look inside window._masterIngredientsLookupArray!
             const lookupList = window._masterIngredientsLookupArray || [];
             
             const globalMatch = lookupList.find(function(i) {
@@ -298,16 +315,13 @@ function renderDashboardGrids() {
                 masterStdCostUSD = parseFloat(globalMatch.std_cost_per_unit || globalMatch.cost || 0);
             }
             
-            // Parameter 2 & 3: Pull quantities and multiplier factors
             const orderQty = parseFloat(item.quantity_ordered || 0);
             const packageEquivalenceFactor = parseFloat(item.equivalencia || 1);
             
-            // 🧮 RUN THE THREE-PARAMETER ARITHMETIC FORMULA:
             const baseTheoreticalLineCostUSD = masterStdCostUSD * orderQty * packageEquivalenceFactor;
             const exchangeRateFactor = 36.6243;
             const suggestedLineCostCordobas = baseTheoreticalLineCostUSD * exchangeRateFactor;
                 
-            // Use saved price if present; otherwise fallback to our computed Córdoba suggestion
             const currentLineTotal = (item.line_total_cost !== null && item.line_total_cost !== undefined && parseFloat(item.line_total_cost) > 0)
                 ? parseFloat(item.line_total_cost)
                 : suggestedLineCostCordobas;
@@ -337,12 +351,16 @@ function renderDashboardGrids() {
             ? '' 
             : `<button type="button" class="btn-receive" onclick="processIncomingDelivery('${order.id}')">Efectuar Recepción ✔️</button>`;
 
+        const statusDateSubtitle = isReceived && order.received_at
+            ? `Recibido: ${new Date(order.received_at).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" })}`
+            : `Despachado: ${new Date(order.created_at).toLocaleDateString()}`;
+
         const cardHtml = `
-            <div class="po-card ${isReceived ? 'received' : ''}" id="po-card-${order.id}" data-supplier="${order.supplier_name.toLowerCase()}" data-po="${order.po_number.toLowerCase()}">
+            <div class="po-card ${isReceived ? 'received' : ''}" id="po-card-${order.id}" data-supplier="${(order.supplier_name || '').toLowerCase()}" data-po="${(order.po_number || '').toLowerCase()}">
                 <div class="card-header">
                     <div>
                         <div class="supplier-name">${order.supplier_name}</div>
-                        <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 2px; text-align: left;">Despachado: ${new Date(order.created_at).toLocaleDateString()}</div>
+                        <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 2px; text-align: left;">${statusDateSubtitle}</div>
                     </div>
                     <span class="po-badge">${order.po_number}</span>
                 </div>
