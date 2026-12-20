@@ -264,8 +264,8 @@ async function loadReceivingDashboard() {
     }
 }
 
-// 🎨 UI RENDER PATTERN: Draws cards split cleanly into Pending vs History (SORTED BY APPROVAL DATE DESC)
-function renderDashboardGrids() {
+// 🎨 UI RENDER PATTERN: Draws cards split cleanly into Pending vs History (CAPPED AT 20 + SEARCHABLE)
+function renderDashboardGrids(searchTerm = "") {
     const pendingGrid = document.getElementById("pending-grid");
     const historyGrid = document.getElementById("history-grid");
     
@@ -275,6 +275,8 @@ function renderDashboardGrids() {
     historyGrid.innerHTML = "";
     let pendingCount = 0; 
     let historyCount = 0;
+    const MAX_HISTORY_CARDS = 20;
+    const cleanQuery = String(searchTerm || "").toLowerCase().trim();
 
     // Sort orders: Pending by dispatch date (newest first), History by approval date 'received_at' (newest first)
     const sortedOrders = [...MASTER_ORDERS_CACHE].sort(function(a, b) {
@@ -284,20 +286,31 @@ function renderDashboardGrids() {
         if (aReceived && bReceived) {
             const timeA = new Date(a.received_at || a.created_at || 0).getTime();
             const timeB = new Date(b.received_at || b.created_at || 0).getTime();
-            return timeB - timeA; // Newest approval first
+            return timeB - timeA;
         }
         if (!aReceived && !bReceived) {
             const timeA = new Date(a.created_at || 0).getTime();
             const timeB = new Date(b.created_at || 0).getTime();
-            return timeB - timeA; // Newest dispatched order first
+            return timeB - timeA;
         }
         return aReceived ? 1 : -1;
     });
 
-    const MAX_HISTORY_CARDS = 20;
-
     sortedOrders.forEach(function(order) {
+        const supplierLower = (order.supplier_name || "").toLowerCase();
+        const poLower = (order.po_number || "").toLowerCase();
+
+        // Filter by search bar if user typed a supplier or PO number
+        if (cleanQuery && !supplierLower.includes(cleanQuery) && !poLower.includes(cleanQuery)) {
+            return;
+        }
+
         const isReceived = order.status === "received";
+        // Cap history cards at 20 unless actively searching for an older order
+        if (isReceived && !cleanQuery && historyCount >= MAX_HISTORY_CARDS) {
+            return;
+        }
+
         let itemsHtml = "";
         
         order.items.forEach(function(item) {
@@ -305,9 +318,7 @@ function renderDashboardGrids() {
                 ? item.quantity_delivered 
                 : item.quantity_ordered;
                 
-            // 🪙 THE THREE-PARAMETER CALCULATION MATRIX (USD to C$ Córdoba conversion)
             let masterStdCostUSD = 0;
-            
             const lookupList = window._masterIngredientsLookupArray || [];
             
             const globalMatch = lookupList.find(function(i) {
@@ -358,7 +369,7 @@ function renderDashboardGrids() {
             : `Despachado: ${new Date(order.created_at).toLocaleDateString("es-ES", { timeZone: "America/Managua" })}`;
 
         const cardHtml = `
-            <div class="po-card ${isReceived ? 'received' : ''}" id="po-card-${order.id}" data-supplier="${(order.supplier_name || '').toLowerCase()}" data-po="${(order.po_number || '').toLowerCase()}">
+            <div class="po-card ${isReceived ? 'received' : ''}" id="po-card-${order.id}" data-supplier="${supplierLower}" data-po="${poLower}">
                 <div class="card-header">
                     <div>
                         <div class="supplier-name">${order.supplier_name}</div>
@@ -393,7 +404,13 @@ function renderDashboardGrids() {
     });
 
     if (pendingCount === 0) pendingGrid.innerHTML = "<div class='no-data' style='grid-column: span 3; text-align:center; padding:30px; color:var(--text-muted); font-style:italic;'>🟢 No hay recepciones pendientes en muelle. Todo procesado.</div>";
-    if (historyCount === 0) historyGrid.innerHTML = "<div class='no-data' style='grid-column: span 3; text-align:center; padding:20px; color:var(--text-muted); font-style:italic;'>No se registran entregas completadas hoy.</div>";
+    if (historyCount === 0) historyGrid.innerHTML = "<div class='no-data' style='grid-column: span 3; text-align:center; padding:20px; color:var(--text-muted); font-style:italic;'>No se registran entregas completadas.</div>";
+}
+
+// 🔍 LIVE SEARCH FILTER: Connects #search-field directly to renderDashboardGrids
+function filterCards() {
+    const input = document.getElementById("search-field");
+    renderDashboardGrids(input ? input.value : "");
 }
 
 // 🚀 MUTATION PIPELINE ROADMAP: Processes confirmation clicks, saves line items logs, and alters standard inventory levels [COMPLETE REPAIR - PART 1]
