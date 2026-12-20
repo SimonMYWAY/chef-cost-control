@@ -332,7 +332,8 @@ const [ingResponse, formatsResponse, ordersResponse] = await Promise.all([
     }),
     
         // ✨ INCLUDE BOTH 'Pending' AND 'pending' SO NO CASE MISMATCH DROPS NEW ORDERS!
-        fetch(API_URL + "purchase_orders?status=in.(draft,Draft,pending,Pending,saved_pending_whatsapp,dispatched,received)&order=po_number.desc&limit=1000", {
+           fetch(API_URL + "purchase_orders?status=in.(draft,Draft,pending,Pending,saved_pending_whatsapp,dispatched,received)&order=created_at.desc&limit=1000", {
+
 
         method: "GET", 
         headers: { 
@@ -481,12 +482,13 @@ const [ingResponse, formatsResponse, ordersResponse] = await Promise.all([
 
         window.highestActiveShipmentIdGlobalValue = highestShipmentId;
 
-        // 4. DOWNLOAD ALL LINE ITEMS BOUND TO OPEN ACTIVE DRAFTS
-        // 🟢 THE CHILD LINES LIMIT ADJUSTMENT: Added &limit=2000 to allow sub-items to match parent rows
-                // ✅ NEW LINE: Only fetches items belonging to the active orders (never hits the 1,000-row historical cap!)
-        const activeOrderIds = draftOrders.map(o => o.id).join(",");
-        const itemsFetchUrl = API_URL + `purchase_order_items?po_id=in.(${activeOrderIds})&select=id,po_id,ingredient_name,supplier_uom,quantity_ordered,quantity_delivered,faltante_base,equivalencia,recipe_uom&limit=1000`;
-
+               // ✅ REPLACE WITH THIS:
+        // 4. DOWNLOAD ONLY LINE ITEMS BELONGING TO THE ACTIVE SHIPMENT ORDERS
+        const activeShipOrderIds = draftOrders
+            .filter(o => String(o.po_number || "").includes("-SHIP-" + highestShipmentId + "-"))
+            .map(o => o.id)
+            .join(",");
+        const itemsFetchUrl = API_URL + "purchase_order_items?po_id=in.(" + activeShipOrderIds + ")&select=id,po_id,ingredient_name,supplier_uom,quantity_ordered,quantity_delivered,faltante_base,equivalencia,recipe_uom&limit=1000";
         const itemsRes = await fetch(itemsFetchUrl, {
            method: "GET", headers: { "apikey": API_KEY, "Authorization": "Bearer " + API_KEY }
         });
