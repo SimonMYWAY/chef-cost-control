@@ -294,6 +294,8 @@ function renderDashboardGrids() {
         return aReceived ? 1 : -1;
     });
 
+    const MAX_HISTORY_CARDS = 20;
+
     sortedOrders.forEach(function(order) {
         const isReceived = order.status === "received";
         let itemsHtml = "";
@@ -352,8 +354,8 @@ function renderDashboardGrids() {
             : `<button type="button" class="btn-receive" onclick="processIncomingDelivery('${order.id}')">Efectuar Recepción ✔️</button>`;
 
         const statusDateSubtitle = isReceived && order.received_at
-            ? `Recibido: ${new Date(order.received_at).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" })}`
-            : `Despachado: ${new Date(order.created_at).toLocaleDateString()}`;
+            ? `Recibido: ${new Date(order.received_at).toLocaleString("es-ES", { timeZone: "America/Managua", dateStyle: "short", timeStyle: "short" })}`
+            : `Despachado: ${new Date(order.created_at).toLocaleDateString("es-ES", { timeZone: "America/Managua" })}`;
 
         const cardHtml = `
             <div class="po-card ${isReceived ? 'received' : ''}" id="po-card-${order.id}" data-supplier="${(order.supplier_name || '').toLowerCase()}" data-po="${(order.po_number || '').toLowerCase()}">
@@ -448,7 +450,7 @@ async function processIncomingDelivery(orderId) {
         if (!Array.isArray(masterIngredients)) throw new Error("No se pudo cargar el catálogo maestro de insumos.");
 
         // Extract native string token ("YYYY-MM-DD") cleanly from ISO matrix dates
-        const currentReceptionDateText = new Date().toISOString().split('T')[0];
+        const currentReceptionDateText = new Date().toLocaleDateString("en-CA", { timeZone: "America/Managua" });
 
         // 🛡️ STEP 1: Process child rows sequentially
         for (let input of itemInputs) {
