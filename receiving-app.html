@@ -264,6 +264,39 @@ async function loadReceivingDashboard() {
     }
 }
 
+// 🚦 LIVE PRICE VARIANCE HIGHLIGHTER: Turns cost input RED if unit price exceeds standard cost by > 5%
+function evaluateLinePriceColor(costInputNode) {
+    if (!costInputNode) return;
+    const itemId = costInputNode.getAttribute("data-item-id");
+    const stdUnitCostNIO = parseFloat(costInputNode.getAttribute("data-std-unit-nio") || 0);
+    const enteredTotalNIO = parseFloat(costInputNode.value || 0);
+
+    const rowContainer = costInputNode.closest(".item-line");
+    const qtyInputNode = rowContainer ? rowContainer.querySelector(`.qty-input[data-item-id="${itemId}"]`) : null;
+    const activeQty = qtyInputNode ? parseFloat(qtyInputNode.value || 0) : 0;
+
+    if (stdUnitCostNIO <= 0 || activeQty <= 0 || enteredTotalNIO <= 0) {
+        costInputNode.style.color = "#15803d";
+        costInputNode.style.borderColor = "#cbd5e1";
+        return;
+    }
+
+    const actualUnitCostNIO = enteredTotalNIO / activeQty;
+    const PRICE_TOLERANCE_MULTIPLIER = 1.05; // +5% tolerance threshold
+
+    if (actualUnitCostNIO > stdUnitCostNIO * PRICE_TOLERANCE_MULTIPLIER) {
+        // 🔴 RED ALERT: Price is more than 5% above standard cost
+        costInputNode.style.color = "#dc2626";
+        costInputNode.style.backgroundColor = "#fef2f2";
+        costInputNode.style.borderColor = "#f87171";
+    } else {
+        // 🟢 GREEN OK: Price is within or below standard cost
+        costInputNode.style.color = "#15803d";
+        costInputNode.style.backgroundColor = costInputNode.disabled ? "#f8fafc" : "#f0fdf4";
+        costInputNode.style.borderColor = "#cbd5e1";
+    }
+}
+
 // 🎨 UI RENDER PATTERN: Draws cards split cleanly into Pending vs History (CAPPED AT 20 + SEARCHABLE)
 function renderDashboardGrids(searchTerm = "") {
     const pendingGrid = document.getElementById("pending-grid");
@@ -331,33 +364,40 @@ function renderDashboardGrids(searchTerm = "") {
             const orderQty = parseFloat(item.quantity_ordered || 0);
             const packageEquivalenceFactor = parseFloat(item.equivalencia || 1);
             
-            const baseTheoreticalLineCostUSD = masterStdCostUSD * orderQty * packageEquivalenceFactor;
+                       const baseTheoreticalLineCostUSD = masterStdCostUSD * orderQty * packageEquivalenceFactor;
             const exchangeRateFactor = 36.6243;
+            const expectedUnitCostCordobas = masterStdCostUSD * packageEquivalenceFactor * exchangeRateFactor;
             const suggestedLineCostCordobas = baseTheoreticalLineCostUSD * exchangeRateFactor;
                 
             const currentLineTotal = (item.line_total_cost !== null && item.line_total_cost !== undefined && parseFloat(item.line_total_cost) > 0)
                 ? parseFloat(item.line_total_cost)
                 : suggestedLineCostCordobas;
 
+            // Check initial price variance (> 5% above expected unit cost) for both active and history cards
+            const actualUnitCostOnLoad = parseFloat(defaultDeliveredQty) > 0 ? (currentLineTotal / parseFloat(defaultDeliveredQty)) : 0;
+            const isOverpriced = expectedUnitCostCordobas > 0 && actualUnitCostOnLoad > (expectedUnitCostCordobas * 1.05);
+
+            const costTextColor = isOverpriced ? "#dc2626" : "#15803d";
+            const costBgColor = isOverpriced ? "#fef2f2" : (isReceived ? "#f8fafc" : "#f0fdf4");
+            const costBorderColor = isOverpriced ? "#f87171" : "#cbd5e1";
+
             const isDisabledAttr = isReceived ? "disabled" : "";
 
-            itemsHtml += `
-                <div class="item-line" style="display: grid; grid-template-columns: 2fr 1.2fr 1.4fr 1.4fr; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid #f1f5f9;">
-                    <div style="font-weight: 500; text-align: left; font-size: 0.85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${item.ingredient_name}</div>
-                    <div style="color: var(--text-muted); text-transform: capitalize; font-size: 0.8rem; text-align: left;">${item.supplier_uom || 'Uds'}</div>
-                    <div style="text-align: left;">
-                        <input type="number" class="qty-input" data-item-id="${item.id}" data-ing-name="${item.ingredient_name}" data-ordered-qty="${item.quantity_ordered}" data-factor="${item.equivalencia || 1}" value="${defaultDeliveredQty}" step="0.01" min="0" ${isDisabledAttr} style="width: 100%; padding: 4px; border: 1px solid #cbd5e1; border-radius: 4px; box-sizing: border-box; font-size: 0.85rem; text-align: center;">
-                        <div style="font-size:0.65rem; color:var(--text-muted); margin-top:2px; text-align: center;">Pedid: ${Math.ceil(item.quantity_ordered)}</div>
-                    </div>
-                    <div style="text-align: right;">
-                        <div style="position: relative; display: flex; align-items: center;">
-                            <span style="position: absolute; left: 4px; font-size: 0.72rem; color: #16a34a; font-weight: bold;">C$</span>
-                            <input type="number" class="cost-input" data-item-id="${item.id}" value="${currentLineTotal.toFixed(2)}" placeholder="0.00" step="0.01" min="0" ${isDisabledAttr} style="width: 100%; padding: 4px 4px 4px 20px; border: 1px solid #cbd5e1; border-radius: 4px; box-sizing: border-box; font-family: monospace; font-weight: 600; text-align: right; font-size: 0.85rem; color: #15803d; background-color: ${isReceived ? '#f8fafc' : '#f0fdf4'};">
-                        </div>
-                        <div style="font-size:0.62rem; color:var(--text-muted); margin-top:2px; text-align: right;">Total C$</div>
-                    </div>
-                </div>
-            `;
+            itemsHtml += "<div class='item-line' style='display: grid; grid-template-columns: 2fr 1.2fr 1.4fr 1.4fr; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid #f1f5f9;'>" +
+                "<div style='font-weight: 500; text-align: left; font-size: 0.85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;'>" + item.ingredient_name + "</div>" +
+                "<div style='color: var(--text-muted); text-transform: capitalize; font-size: 0.8rem; text-align: left;'>" + (item.supplier_uom || "Uds") + "</div>" +
+                "<div style='text-align: left;'>" +
+                    "<input type='number' class='qty-input' data-item-id='" + item.id + "' data-ing-name='" + item.ingredient_name + "' data-ordered-qty='" + item.quantity_ordered + "' data-factor='" + (item.equivalencia || 1) + "' value='" + defaultDeliveredQty + "' step='0.01' min='0' " + isDisabledAttr + " oninput=\"evaluateLinePriceColor(this.closest('.item-line').querySelector('.cost-input'))\" style='width: 100%; padding: 4px; border: 1px solid #cbd5e1; border-radius: 4px; box-sizing: border-box; font-size: 0.85rem; text-align: center;'>" +
+                    "<div style='font-size:0.65rem; color:var(--text-muted); margin-top:2px; text-align: center;'>Pedid: " + Math.ceil(item.quantity_ordered) + "</div>" +
+                "</div>" +
+                "<div style='text-align: right;'>" +
+                    "<div style='position: relative; display: flex; align-items: center;'>" +
+                        "<span style='position: absolute; left: 4px; font-size: 0.72rem; color: " + costTextColor + "; font-weight: bold;'>C$</span>" +
+                        "<input type='number' class='cost-input' data-item-id='" + item.id + "' data-std-unit-nio='" + expectedUnitCostCordobas.toFixed(4) + "' value='" + currentLineTotal.toFixed(2) + "' placeholder='0.00' step='0.01' min='0' " + isDisabledAttr + " oninput='evaluateLinePriceColor(this)' style='width: 100%; padding: 4px 4px 4px 20px; border: 1px solid " + costBorderColor + "; border-radius: 4px; box-sizing: border-box; font-family: monospace; font-weight: 600; text-align: right; font-size: 0.85rem; color: " + costTextColor + "; background-color: " + costBgColor + ";'>" +
+                    "</div>" +
+                    "<div style='font-size:0.62rem; color:var(--text-muted); margin-top:2px; text-align: right;'>Total C$</div>" +
+                "</div>" +
+            "</div>";
         });
 
         const actionButtonHtml = isReceived 
