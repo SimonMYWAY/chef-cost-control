@@ -221,7 +221,7 @@ async function executeNewLocalGatewayAuthenticationChallenge() {
     }
 }
 
-// 🔄 CORE REFRESH LOOP: Downloads orders, child items, and master ingredients cleanly (NO 1,000-ROW CAP)
+// 🔄 CORE REFRESH LOOP: Downloads newest 60 orders + matching child items (NO 1,000-ROW OR URL OVERFLOW)
 async function loadReceivingDashboard() {
     const pendingGrid = document.getElementById("pending-grid");
     const historyGrid = document.getElementById("history-grid");
@@ -230,8 +230,8 @@ async function loadReceivingDashboard() {
     pendingGrid.innerHTML = "<div>Cargando cargamentos en camino...</div>";
 
     try {
-        // 1. Fetch newest 200 dispatched/received orders + master ingredients concurrently
-        const ordersUrl = API_URL + "purchase_orders?status=in.(dispatched,received)&order=created_at.desc&limit=200";
+        // 1. Fetch newest 60 dispatched/received orders + master ingredients concurrently
+        const ordersUrl = API_URL + "purchase_orders?status=in.(dispatched,received)&order=created_at.desc&limit=60";
         const ingredientsUrl = API_URL + "ingredients";
 
         const [ordersRes, ingredientsRes] = await Promise.all([
@@ -246,7 +246,7 @@ async function loadReceivingDashboard() {
 
         window._masterIngredientsLookupArray = Array.isArray(ingredientsRes) ? ingredientsRes : [];
 
-        // 2. Fetch ONLY line items belonging to those loaded orders (never hits the 1,000-row cap!)
+        // 2. Fetch ONLY line items belonging to those 60 orders (short URL, never truncated!)
         let itemsRes = [];
         if (Array.isArray(ordersRes) && ordersRes.length > 0) {
             const loadedOrderIds = ordersRes.map(o => o.id).join(",");
