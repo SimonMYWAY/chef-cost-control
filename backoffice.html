@@ -1859,17 +1859,6 @@ async function executeDecompositionAndRender(lines, headers, idxQty, idxProd, id
                     });
                 } else {
                     var baseIng = ingMap[componentId];
-                    if (baseIng && String(baseIng.name_es || "").toLowerCase().includes("dorado")) {
-    console.log("🐟 DORADO LINE:", {
-        revoProduct: rawProd,
-        revoId: rawId,
-        qtySold: qtySold,
-        qtyPerYield: qtyNeededPerYield,
-        servings: recipeYieldServings,
-        scrapPct: scrapPct,
-        addedOz: totalTheoreticalQtyNeeded.toFixed(2)
-    });
-}
 
                     if (baseIng) {
                         var unitPrice = parseFloat(baseIng.std_cost_per_unit || baseIng.cost || 0);
@@ -4087,12 +4076,12 @@ async function processDailySalesFileIngestion(event) {
             // Track missing recipes locally during parse phase
             var missingRecipesMap = {};
 
-                        function explodeRecipeUsageRecursive(recipeId, salesQty) {
+            function explodeRecipeUsageRecursive(recipeId, salesQty) {
                 var parentRecipeId = String(recipeId).toLowerCase().trim();
                 var parentRecipeObj = recipes.find(r => String(r.id).toLowerCase().trim() === parentRecipeId);
                 if (!parentRecipeObj) return;
 
-                // 🛡️ Skip deactivated/soft-deleted recipes (matches Variance Engine!)
+                // Skip deactivated/soft-deleted recipes (matches Variance Engine)
                 var parentMult = parentRecipeObj.locked_multiplier !== null && parentRecipeObj.locked_multiplier !== undefined 
                     ? parseFloat(parentRecipeObj.locked_multiplier) : 1.0;
                 if (parentMult === 0.0 || parentMult === -9.0) return;
@@ -4109,12 +4098,6 @@ async function processDailySalesFileIngestion(event) {
                         var subRecipeFound = recipes.find(r => String(r.id).toLowerCase().trim() === ingId);
                         var hasChildLines = mappings.some(m => String(m.recipe_id).toLowerCase().trim() === ingId);
 
-                        // 🔍 Diagnostic trace for Langosta & Filete de Dorado (safely inside mappings.forEach)
-                        var targetIngObj = ingredients.find(i => String(i.id).toLowerCase().trim() === ingId);
-                        if (targetIngObj && (String(targetIngObj.name_es || "").toLowerCase().includes("langosta") || String(targetIngObj.name_es || "").toLowerCase().includes("dorado"))) {
-                            
-                        }
-
                         if (subRecipeFound && hasChildLines) {
                             var subRecipeMultiplier = (weightPerPortion / recipeYieldServings) * salesQty;
                             explodeRecipeUsageRecursive(subRecipeFound.id, subRecipeMultiplier);
@@ -4124,6 +4107,7 @@ async function processDailySalesFileIngestion(event) {
                     }
                 });
             }
+
 
             // Loop: Core Parsing & Missing Recipe Catching Firewalls
             for (var l = 1; l < lines.length; l++) {
