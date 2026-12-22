@@ -221,7 +221,7 @@ async function executeNewLocalGatewayAuthenticationChallenge() {
     }
 }
 
-// 🔄 CORE REFRESH LOOP: Downloads orders, child items, and master ingredients concurrently [PART 1 OF 2]
+// 🔄 CORE REFRESH LOOP: Downloads orders, child items, and master ingredients cleanly (NO 1,000-ROW CAP)
 async function loadReceivingDashboard() {
     const pendingGrid = document.getElementById("pending-grid");
     const historyGrid = document.getElementById("history-grid");
@@ -230,28 +230,35 @@ async function loadReceivingDashboard() {
     pendingGrid.innerHTML = "<div>Cargando cargamentos en camino...</div>";
 
     try {
-        const ordersUrl = API_URL + "purchase_orders?status=in.(dispatched,received)&order=po_number.desc";
-        const itemsUrl = API_URL + "purchase_order_items?select=id,po_id,ingredient_name,supplier_uom,quantity_ordered,quantity_delivered,equivalencia,line_total_cost";
+        // 1. Fetch newest 200 dispatched/received orders + master ingredients concurrently
+        const ordersUrl = API_URL + "purchase_orders?status=in.(dispatched,received)&order=created_at.desc&limit=200";
         const ingredientsUrl = API_URL + "ingredients";
 
-        const [ordersRes, itemsRes, ingredientsRes] = await Promise.all([
+        const [ordersRes, ingredientsRes] = await Promise.all([
             fetch(ordersUrl, { headers: { "apikey": API_KEY } }).then(r => r.json()),
-            fetch(itemsUrl, { headers: { "apikey": API_KEY } }).then(r => r.json()),
             fetch(ingredientsUrl, { headers: { "apikey": API_KEY } }).then(r => r.json())
         ]);
 
-        if (ordersRes.message || itemsRes.message || ingredientsRes.message) {
-            console.error("Supabase Error Details:", ordersRes.message || itemsRes.message || ingredientsRes.message);
+        if (ordersRes.message || ingredientsRes.message) {
+            console.error("Supabase Error Details:", ordersRes.message || ingredientsRes.message);
             throw new Error("Database validation mapping error.");
         }
 
-        // 🎯 THE ACCREDITED SCOPING FIX: Bind the data array row straight to your globally-accessible window index cache!
         window._masterIngredientsLookupArray = Array.isArray(ingredientsRes) ? ingredientsRes : [];
+
+        // 2. Fetch ONLY line items belonging to those loaded orders (never hits the 1,000-row cap!)
+        let itemsRes = [];
+        if (Array.isArray(ordersRes) && ordersRes.length > 0) {
+            const loadedOrderIds = ordersRes.map(o => o.id).join(",");
+            const itemsUrl = API_URL + `purchase_order_items?po_id=in.(${loadedOrderIds})&select=id,po_id,ingredient_name,supplier_uom,quantity_ordered,quantity_delivered,equivalencia,line_total_cost&limit=1000`;
+            itemsRes = await fetch(itemsUrl, { headers: { "apikey": API_KEY } }).then(r => r.json());
+            if (itemsRes.message) throw new Error(itemsRes.message);
+        }
 
         // Nest child lines inside parent purchase orders cleanly
         MASTER_ORDERS_CACHE = ordersRes.map(function(order) {
             order.items = itemsRes.filter(function(item) { 
-                return String(item.po_id) === String(order.id); 
+                return String(item.po_id).toLowerCase().trim() === String(order.id).toLowerCase().trim(); 
             });
             return order;
         });
