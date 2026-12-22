@@ -466,6 +466,51 @@ async function processIncomingDelivery(orderId) {
 
     const confirmation = confirm("¿Confirmar que las cantidades en pantalla corresponden a la entrega física recibida?");
     if (!confirmation) return;
+    // 🛡️ ANTI-TYPO PRICE & QUANTITY PRE-FLIGHT GUARDRAIL (Runs BEFORE any database writes!)
+    if (cardNode) {
+        const preflightInputs = cardNode.querySelectorAll(".qty-input");
+        for (let input of preflightInputs) {
+            const itemId = input.getAttribute("data-item-id");
+            const ingTextName = input.getAttribute("data-ing-name") || "Producto";
+            const orderedQty = parseFloat(input.getAttribute("data-ordered-qty") || 0);
+            const deliveredQty = parseFloat(input.value || 0);
+
+            // 1. Check for accidental weight entry instead of package count (> 2.5x ordered)
+            if (orderedQty > 0 && deliveredQty > orderedQty * 2.5) {
+                const confirmHighQty = confirm(
+                    `⚠️ ALERTA DE CANTIDAD INUSUAL para "${ingTextName}":\n\n` +
+                    `• Cantidad Ordenada: ${orderedQty}\n` +
+                    `• Cantidad Ingresada: ${deliveredQty}\n\n` +
+                    `¿Estás seguro de que son ${deliveredQty} PAQUETES/FORMATOS y no el peso suelto?\n` +
+                    `Presiona CANCELAR para corregir el número.`
+                );
+                if (!confirmHighQty) return;
+            }
+
+            // 2. Check for price typos (> 25% higher OR > 25% lower than expected standard cost)
+            const costInputNode = cardNode.querySelector(`.cost-input[data-item-id="${itemId}"]`);
+            if (costInputNode && deliveredQty > 0) {
+                const stdUnitCostNIO = parseFloat(costInputNode.getAttribute("data-std-unit-nio") || 0);
+                const enteredTotalNIO = parseFloat(costInputNode.value || 0);
+                const expectedTotalNIO = stdUnitCostNIO * deliveredQty;
+
+                if (expectedTotalNIO > 0 && enteredTotalNIO > 0) {
+                    const deviationRatio = Math.abs(enteredTotalNIO - expectedTotalNIO) / expectedTotalNIO;
+                    if (deviationRatio > 0.25) {
+                        const directionLabel = enteredTotalNIO < expectedTotalNIO ? "MÁS BAJO" : "MÁS ALTO";
+                        const confirmPrice = confirm(
+                            `⚠️ ALERTA DE PRECIO INUSUAL para "${ingTextName}":\n\n` +
+                            `• Total Ingresado: C$ ${enteredTotalNIO.toFixed(2)}\n` +
+                            `• Total Esperado (Estándar): C$ ${expectedTotalNIO.toFixed(2)}\n\n` +
+                            `El monto ingresado es un ${(deviationRatio * 100).toFixed(0)}% ${directionLabel} de lo esperado.\n` +
+                            `¿Estás seguro de que el monto de la factura es correcto? Presiona CANCELAR para corregirlo.`
+                        );
+                        if (!confirmPrice) return;
+                    }
+                }
+            }
+        }
+    }
 
     // 🏷️ PO CORELATION STRAP: Scrape the human-readable PO text string directly from the card header
     let extractedPoNumberText = "Desconocido";
