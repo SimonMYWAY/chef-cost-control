@@ -482,8 +482,10 @@ async function processIncomingDelivery(orderId) {
             const orderedQty = parseFloat(input.getAttribute("data-ordered-qty") || 0);
             const deliveredQty = parseFloat(input.value || 0);
 
-            // 1. Check for accidental weight entry instead of package count (> 2.5x ordered)
-            if (orderedQty > 0 && deliveredQty > orderedQty * 2.5) {
+            // 1. Check for accidental unit/weight entry instead of package count (even if orderedQty is 0 or 1)
+            const baselineOrderQty = orderedQty > 0 ? orderedQty : 1;
+            if (deliveredQty > baselineOrderQty * 2.5) {
+           
                 const confirmHighQty = confirm(
                     `⚠️ ALERTA DE CANTIDAD INUSUAL para "${ingTextName}":\n\n` +
                     `• Cantidad Ordenada: ${orderedQty}\n` +
