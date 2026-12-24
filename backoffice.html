@@ -4623,6 +4623,22 @@ async function broadcastActiveCalculationsToPurchaseApp() {
         alert("⚠️ No hay líneas de cálculo activas. Primero procese el archivo de ventas Revo.");
         return;
     }
+    // 🛡️ GATING FIREWALL B: Block transmission if any APPROVED line has no assigned supplier
+    const unassignedApprovedLines = TEMPORARY_STAGED_PURCHASE_LINES.filter(line => {
+        if (!line.is_approved) return false; // Skip lines the user intentionally unchecked
+        const sup = String(line.supplier_id || "").toLowerCase().trim();
+        return !sup || sup === "unassigned" || sup === "proveedor no asignado";
+    });
+
+    if (unassignedApprovedLines.length > 0) {
+        const missingNamesList = unassignedApprovedLines.map(l => `• ${l.ingredient_name}`).join("\n");
+        alert(
+            `🛑 BLOQUEO DE SEGURIDAD: Hay ${unassignedApprovedLines.length} ingrediente(s) aprobado(s) sin proveedor asignado:\n\n` +
+            `${missingNamesList}\n\n` +
+            `Por favor asígnales un proveedor en la lista de abajo (o desmarca su casilla) antes de enviar al Gerente de Compras.`
+        );
+        return;
+    }
 
     console.log("🚀 GATEWAY ACTIVE: Re-running live calculation snapshot and clearing old states...");
     if (shipBtn) {
