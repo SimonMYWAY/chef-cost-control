@@ -2841,8 +2841,8 @@ function approveRecipe(id) {
                 .then(function(res) {
                     if (!res.ok) throw new Error("Failed to patch recipe approval status.");
                     
-                    // If the recipe is Tier 2, sync its companion inventory shadow row record properties
-                    if (recipe.category === "tier2") {
+                                        var catLower = String(recipe.category || "").toLowerCase().trim();
+                    if (catLower === "tier2" || catLower === "tier 2" || catLower === "subrecipe") {
                         var rawName = recipe.name || "Receta Sub-Base Tier 2";
                         var nameClean = rawName.includes("||") ? rawName.split("||")[0].trim() : rawName.trim();
 
@@ -2851,16 +2851,21 @@ function approveRecipe(id) {
                             name_es: nameClean,
                             name_en: nameClean,
                             std_cost_per_unit: calculatedCostPerUnit,
-                            uom: targetUomToPersist, // ✨ Synchronizes live uom to match our approved choice!
-                            status: "pending"
+                            uom: targetUomToPersist
                         };
 
-                        return fetch(API_URL + "ingredients?id=eq." + id, {
-                            method: "PATCH",
-                            headers: { "apikey": API_KEY, "Content-Type": "application/json", "Prefer": "return=minimal" },
+                        return fetch(API_URL + "ingredients?on_conflict=id", {
+                            method: "POST",
+                            headers: { 
+                                "apikey": API_KEY, 
+                                "Authorization": "Bearer " + API_KEY,
+                                "Content-Type": "application/json", 
+                                "Prefer": "resolution=merge-duplicates,return=minimal" 
+                            },
                             body: JSON.stringify(ingPayload)
                         });
                     }
+
                 });
             });
         });
