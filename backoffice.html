@@ -757,6 +757,58 @@
         // 🎯 CENTRAL SOURCE OF TRUTH BASE URL (Ensures zero text truncation errors)
         const API_URL = "https://nsbaywyygkegkmqqwtic.supabase.co/rest/v1/";
         const API_KEY = "sb_publishable_3DtQhwy8kWL4iPTs71aOUg_qJWb8G9x";
+
+        // 💱 DYNAMIC EXCHANGE RATE LOADER (Supabase system_settings -> fallback 36.6243)
+window.ACTIVE_EXCHANGE_RATE_NIO_USD = 36.6243;
+
+async function fetchActiveExchangeRateFromCloud() {
+    try {
+        const res = await fetch(API_URL + "system_settings?key=eq.exchange_rate_nio_usd&select=value_numeric,value_text", {
+            headers: { "apikey": API_KEY }
+        });
+        if (res.ok) {
+            const rows = await res.json();
+            if (Array.isArray(rows) && rows.length > 0) {
+                const parsedRate = parseFloat(rows[0].value_numeric || rows[0].value_text);
+                if (!isNaN(parsedRate) && parsedRate > 0) {
+                    window.ACTIVE_EXCHANGE_RATE_NIO_USD = parsedRate;
+                    const rateInput = document.getElementById("admin-exchange-rate-input");
+                    if (rateInput) rateInput.value = parsedRate;
+                }
+            }
+        }
+    } catch (e) {
+        console.warn("⚠️ Using fallback exchange rate 36.6243:", e);
+    }
+    return window.ACTIVE_EXCHANGE_RATE_NIO_USD;
+}
+
+async function saveActiveExchangeRateToCloud() {
+    const rateInput = document.getElementById("admin-exchange-rate-input");
+    const newRate = rateInput ? parseFloat(rateInput.value) : 0;
+    if (isNaN(newRate) || newRate <= 0) {
+        alert("⚠️ Ingrese una tasa de cambio válida mayor a 0.");
+        return;
+    }
+    try {
+        const res = await fetch(API_URL + "system_settings?key=eq.exchange_rate_nio_usd", {
+            method: "PATCH",
+            headers: {
+                "apikey": API_KEY,
+                "Authorization": "Bearer " + API_KEY,
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ value_numeric: newRate, value_text: String(newRate) })
+        });
+        if (!res.ok) throw new Error(await res.text());
+        window.ACTIVE_EXCHANGE_RATE_NIO_USD = newRate;
+        alert(`✅ Tasa de cambio actualizada a C$ ${newRate} por USD en toda la plataforma.`);
+    } catch (err) {
+        alert("❌ Error al guardar la tasa de cambio: " + err.message);
+    }
+}
+    
+                
                 // 🛡️ RESTRUCTURING BLACKLIST: Permanently blocks cached server records from resurfacing post-deletion
         var _deletedRecipeIds = [];
 
@@ -1890,8 +1942,9 @@ async function executeDecompositionAndRender(lines, headers, idxQty, idxProd, id
         var invoiceRes = await fetch(invoiceUrl, { headers: { "apikey": API_KEY } });
         var realPurchasedLines = await invoiceRes.json();
         
-        // 💱 CURRENCY CONVERSION CONSTANT: Nicaraguan Córdoba (C$) to USD ($)
-        const EXCHANGE_RATE_NIO_TO_USD = 36.6243;
+        // 💱 CURRENCY CONVERSION CONSTANT: Pull live rate from Supabase system_settings
+        const EXCHANGE_RATE_NIO_TO_USD = await fetchActiveExchangeRateFromCloud();
+
         var totalRealInvoiceSpending = 0;
         
                     if (Array.isArray(realPurchasedLines) && !realPurchasedLines.message) {
@@ -5317,7 +5370,7 @@ function exportInventoryVarianceReportToExcel() {
 // 📡 DYNAMIC ARRAY STATE FOR IN-MEMORY EXPORT EXTRALAYER CACHE
 var MEMORY_CACHE_HISTORICAL_FILTERED_DATA_ROWS = [];
 
-// 📡 PIPELINE CONTROLLER: Queries and populates child records matched to system log metadata
+// 📡 PIPELINE CONTROLLER: Queries and populates child records matched to system log metadata (1,000-ROW SAFE + NICARAGUA TZ)
 async function executeCloudPurchaseHistoryQueryPipeline() {
     var targetBody = document.getElementById("historical-purchases-matrix-rows-target");
     if (!targetBody) return;
@@ -5330,42 +5383,57 @@ async function executeCloudPurchaseHistoryQueryPipeline() {
     MEMORY_CACHE_HISTORICAL_FILTERED_DATA_ROWS = [];
 
     try {
-        // Concurrently download parent tracking headers and child lines arrays
-        const [ordersRes, itemsRes] = await Promise.all([
-            fetch(API_URL + "purchase_orders?select=id,po_number,invoice_number,supplier_name,status,created_at,received_at,received_by_user,sent_by_user&order=created_at.desc", {
-                headers: { "apikey": API_KEY }
-            }),
-            fetch(API_URL + "purchase_order_items?select=id,po_id,ingredient_name,supplier_uom,quantity_ordered,quantity_delivered", {
-                headers: { "apikey": API_KEY }
-            })
-        ]);
-
-        if (!ordersRes.ok || !itemsRes.ok) throw new Error("La pasarela remota de datos rechazó la consulta.");
+        // 1. Fetch newest 300 purchase orders first (covers months of recent orders without URL length limits)
+        const ordersRes = await fetch(
+            API_URL + "purchase_orders?select=id,po_number,invoice_number,supplier_name,status,created_at,received_at,received_by_user,sent_by_user&order=created_at.desc&limit=300",
+            { headers: { "apikey": API_KEY } }
+        );
+        if (!ordersRes.ok) throw new Error("La pasarela remota de órdenes rechazó la consulta.");
 
         const allOrdersList = await ordersRes.json();
-        const allItemsList = await itemsRes.json();
 
-        // Map parent tracking data systematically indexed by ID string tokens
+        // Filter parent orders by Nicaragua local date range BEFORE fetching child items
         var ordersMetadataIndexMap = {};
+        var matchingOrderIds = [];
+
         allOrdersList.forEach(function(o) {
-            if (o.id) ordersMetadataIndexMap[String(o.id).trim()] = o;
+            if (!o.id) return;
+            var orderDateNicaragua = o.created_at
+                ? new Date(o.created_at).toLocaleDateString("en-CA", { timeZone: "America/Managua" })
+                : "";
+
+            if (startInput && orderDateNicaragua < startInput) return;
+            if (endInput && orderDateNicaragua > endInput) return;
+
+            var cleanId = String(o.id).trim();
+            ordersMetadataIndexMap[cleanId] = o;
+            matchingOrderIds.push(cleanId);
         });
 
-               // Assemble unified data array
+        if (matchingOrderIds.length === 0) {
+            targetBody.innerHTML = "<tr><td colspan='11' style='text-align:center; padding:25px; color:#64748b; font-style:italic;'>No se encontraron órdenes en el rango de fechas seleccionado.</td></tr>";
+            return;
+        }
+
+        // 2. Fetch child items in safe batches of 50 orders so we NEVER hit Supabase's 1,000-row cap or URL length limit
+        var allItemsList = [];
+        for (var i = 0; i < matchingOrderIds.length; i += 50) {
+            var batchIds = matchingOrderIds.slice(i, i + 50).join(",");
+            var batchRes = await fetch(
+                API_URL + `purchase_order_items?po_id=in.(${batchIds})&select=id,po_id,ingredient_name,supplier_uom,quantity_ordered,quantity_delivered&limit=1000`,
+                { headers: { "apikey": API_KEY } }
+            );
+            if (!batchRes.ok) throw new Error("Fallo al descargar las líneas de detalle de las órdenes.");
+            var batchData = await batchRes.json();
+            if (Array.isArray(batchData)) allItemsList = allItemsList.concat(batchData);
+        }
+
+        // 3. Assemble unified data array sorted newest order first
         var flatAssembledMatrix = [];
         allItemsList.forEach(function(item) {
             var parentPoIdKey = String(item.po_id || "").trim();
             var parentMeta = ordersMetadataIndexMap[parentPoIdKey];
-            
-            if (!parentMeta) return; // Skip orphan entries
-
-            // ✨ THE ATOMIC CURE: Added index [0] to extract the clean date string segment ("YYYY-MM-DD")
-            // This allows the mathematical boundary equations below to execute accurately!
-            var orderDateString = parentMeta.created_at ? parentMeta.created_at.split("T")[0] : "";
-            
-            // --- INTERVAL DATE BOUNDARY PROTECTION ---
-            if (startInput && orderDateString < startInput) return;
-            if (endInput && orderDateString > endInput) return;
+            if (!parentMeta) return;
 
             var ingName = item.ingredient_name || "Desconocido";
             var supplier = parentMeta.supplier_name || "N/A";
@@ -5373,13 +5441,13 @@ async function executeCloudPurchaseHistoryQueryPipeline() {
             var invoice = parentMeta.invoice_number || "N/A";
             var orderStatus = parentMeta.status || "draft";
 
-            // --- SEARCH CONSOLE TEXT BADGE FILTER ---
             if (searchTxt) {
                 var searchHaystack = `${ingName} ${supplier} ${poNum} ${invoice} ${orderStatus}`.toLowerCase();
                 if (!searchHaystack.includes(searchTxt)) return;
             }
 
             flatAssembledMatrix.push({
+                _sortTime: parentMeta.created_at ? new Date(parentMeta.created_at).getTime() : 0,
                 ingredient_name: ingName,
                 po_number: poNum,
                 invoice_number: invoice,
@@ -5390,11 +5458,12 @@ async function executeCloudPurchaseHistoryQueryPipeline() {
                 supplier_uom: item.supplier_uom || "Formato",
                 sent_by_user: parentMeta.sent_by_user || "N/A",
                 received_by_user: parentMeta.received_by_user || "N/A",
-                created_at: parentMeta.created_at ? new Date(parentMeta.created_at).toLocaleString() : "N/A",
-                received_at: parentMeta.received_at ? new Date(parentMeta.received_at).toLocaleString() : "N/A"
+                created_at: parentMeta.created_at ? new Date(parentMeta.created_at).toLocaleString("es-ES", { timeZone: "America/Managua" }) : "N/A",
+                received_at: parentMeta.received_at ? new Date(parentMeta.received_at).toLocaleString("es-ES", { timeZone: "America/Managua" }) : "N/A"
             });
         });
 
+        flatAssembledMatrix.sort((a, b) => b._sortTime - a._sortTime);
         MEMORY_CACHE_HISTORICAL_FILTERED_DATA_ROWS = flatAssembledMatrix;
 
         if (flatAssembledMatrix.length === 0) {
@@ -5405,14 +5474,12 @@ async function executeCloudPurchaseHistoryQueryPipeline() {
         // Render Table Rows layout
         var html = "";
         flatAssembledMatrix.forEach(function(row) {
-            // Status color routing framework
             var statusStyle = "background:#f1f5f9; color:#475569;";
             if (row.status === "received") statusStyle = "background:#e0fdf4; color:#15803d; font-weight:700;";
             if (row.status === "dispatched") statusStyle = "background:#ef4444; color:#ffffff; font-weight:700;";
 
             var deliveredDisplay = row.quantity_delivered !== null ? `${row.quantity_delivered} ${row.supplier_uom}` : "<span style='color:#94a3b8; font-style:italic;'>Pendiente</span>";
             
-            // Discrepancy warning flash rule: applies text accents if short-shipped
             var discrepancyRowAlertStyle = "";
             if (row.status === "received" && row.quantity_delivered !== null && row.quantity_delivered < row.quantity_ordered) {
                 discrepancyRowAlertStyle = "background: #fff5f5; color: #b91c1c; font-weight: 600;";
