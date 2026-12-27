@@ -1531,25 +1531,84 @@ if (!copiedSuccessfully) {
             throw new Error("Error en la ejecución remota de base de datos: " + errorText);
         }
         
-        console.log("⚡ Servidor Supabase ejecutó y congeló toda la transacción internamente.");
-        console.timeEnd("⏱️ STEP_2_DATABASE_NETWORK_TRANSACTION"); // 👈 End Step 2 Timer
+                console.log("⚡ Servidor Supabase ejecutó y congeló toda la transacción internamente.");
+        console.timeEnd("⏱️ STEP_2_DATABASE_NETWORK_TRANSACTION");
 
-        // --- STEP 3: INTERFACE STATE UPDATES & CRITICAL UI FREEZE ---
+        // =======================================================================
+        // 📲 STEP 3: AUTOMATED WHATSAPP CLOUD API DISPATCH (EDGE FUNCTION)
+        // =======================================================================
+        var waItemsList = filteredLines.map(function(item) {
+            var q = Math.ceil(item.approved_formats_quantity);
+            var uom = String(item.supplier_uom || "Unidad").trim();
+            var name = String(item.commercial_name || item.ingredient_name).trim();
+            return `${q} ${uom} ${name}`;
+        }).join(" | ");
+
+        var waSentSuccessfully = false;
+        var waSentPhone = "";
+        var waFallbackReason = "";
+
+        try {
+            const edgeFnUrl = API_URL.replace("/rest/v1/", "/functions/v1/send-whatsapp-order");
+            const waRes = await fetch(edgeFnUrl, {
+                method: "POST",
+                headers: {
+                    "apikey": API_KEY,
+                    "Authorization": "Bearer " + API_KEY,
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({
+                    supplierName: supplierName,
+                    poNumber: poNumber,
+                    orderDate: shortDate,
+                    itemsSummary: waItemsList,
+                    templateLang: "es"
+                })
+            });
+            const waJson = await waRes.json();
+            if (waJson && waJson.success) {
+                waSentSuccessfully = true;
+                waSentPhone = waJson.sentTo || "";
+
+                // Automatically promote status to 'dispatched' in Supabase so Receiving App sees it immediately!
+                await fetch(API_URL + "purchase_orders?po_number=eq." + encodeURIComponent(poNumber), {
+                    method: "PATCH",
+                    headers: {
+                        "apikey": API_KEY,
+                        "Authorization": "Bearer " + API_KEY,
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({ status: "dispatched" })
+                });
+            } else {
+                waFallbackReason = waJson?.message || "Sin teléfono configurado";
+            }
+        } catch (waErr) {
+            console.warn("⚠️ WhatsApp Edge Function fallback triggered:", waErr);
+            waFallbackReason = waErr.message;
+        }
+
+        // --- STEP 4: INTERFACE STATE UPDATES & CRITICAL UI FREEZE ---
         console.time("⏱️ STEP_3_INTERFACE_DOM_PAINT_AND_REFRESH");
         if (supplierCard) {
-            supplierCard.classList.add("status-saved-pending");
-            supplierCard.style.borderLeft = "5px solid #f1c40f"; 
+            supplierCard.classList.add(waSentSuccessfully ? "status-dispatched" : "status-saved-pending");
+            supplierCard.style.borderLeft = waSentSuccessfully ? "5px solid #16a34a" : "5px solid #f1c40f"; 
             
             var targetContainer = supplierCard.querySelector(".status-indicator-placeholder");
             if (targetContainer) {
-                targetContainer.innerHTML = `
-                    <div class="status-indicator state-pending-delivery" style="background: #f1c40f; color: #fff; padding: 6px; font-weight: bold; border-radius: 4px; margin-bottom: 10px; text-align: center;">
-                        📝 Guardado - Pendiente de enviar en WhatsApp
-                    </div>`;
+                targetContainer.innerHTML = waSentSuccessfully
+                    ? `<div class="status-indicator" style="background: #16a34a; color: #fff; padding: 6px; font-weight: bold; border-radius: 4px; margin-bottom: 10px; text-align: center;">
+                        📲 Enviado por WhatsApp (+${waSentPhone}) y Despachado ✔️
+                       </div>`
+                    : `<div class="status-indicator state-pending-delivery" style="background: #f1c40f; color: #fff; padding: 6px; font-weight: bold; border-radius: 4px; margin-bottom: 10px; text-align: center;">
+                        📝 Guardado - Pendiente de enviar manualmente (${waFallbackReason})
+                       </div>`;
             }
 
-            var confirmationCheckboxNode = supplierCard.querySelector(".final-dispatch-gate");
-            if (confirmationCheckboxNode) confirmationCheckboxNode.style.display = "flex"; 
+            if (!waSentSuccessfully) {
+                var confirmationCheckboxNode = supplierCard.querySelector(".final-dispatch-gate");
+                if (confirmationCheckboxNode) confirmationCheckboxNode.style.display = "flex"; 
+            }
 
             supplierCard.querySelectorAll("select, input[type='number'], input[type='checkbox']:not([onchange*='markSupplierOrderAsDispatched'])").forEach(function(input) {
                 input.disabled = true;
@@ -1567,13 +1626,17 @@ if (!copiedSuccessfully) {
         LOCAL_STAGED_ROWS.forEach(function(r) {
             if (r.supplier_name === supplierName) {
                 r.forced_po_number = poNumber;
-                r.db_saved_status = 'saved_pending_whatsapp';
+                r.db_saved_status = waSentSuccessfully ? 'dispatched' : 'saved_pending_whatsapp';
             }
         });
-        console.timeEnd("⏱️ STEP_3_INTERFACE_DOM_PAINT_AND_REFRESH"); // 👈 End Step 3 Timer
+        console.timeEnd("⏱️ STEP_3_INTERFACE_DOM_PAINT_AND_REFRESH");
         console.timeEnd("⏱️ TOTAL_UNIFIED_PROCESS_TIME");
 
-        alert("📋 ¡Orden guardada en la nube y copiada al portapapeles! El stock de inventario se mantendrá intacto hasta confirmar el despacho en el chat.");
+        if (waSentSuccessfully) {
+            alert(`✅ ¡Orden enviada automáticamente por WhatsApp (+${waSentPhone}) y despachada al muelle de recepción!`);
+        } else {
+            alert(`📋 ¡Orden guardada y copiada al portapapeles!\n(${waFallbackReason} — envíala manualmente por WhatsApp y marca la casilla de confirmación).`);
+        }
 
     } catch (err) {
         console.error("Unified Process Halt Error:", err);
