@@ -271,6 +271,14 @@ async function loadReceivingDashboard() {
     }
 }
 
+// 🔢 STRICT DECIMAL SANITIZER: Normalizes comma decimals ("11101,00") and strips invalid characters (":")
+function parseCleanDecimal(rawVal) {
+    if (rawVal === null || rawVal === undefined) return 0;
+    const normalized = String(rawVal).replace(/,/g, ".").replace(/[^0-9.-]/g, "");
+    const num = parseFloat(normalized);
+    return isNaN(num) ? 0 : num;
+}
+
 // 🚦 LIVE PRICE VARIANCE HIGHLIGHTER: Turns cost input RED if unit price exceeds standard cost by > 5%
 function evaluateLinePriceColor(costInputNode) {
     if (!costInputNode) return;
@@ -496,11 +504,11 @@ async function processIncomingDelivery(orderId) {
                 if (!confirmHighQty) return;
             }
 
-            // 2. Check for price typos (> 25% higher OR > 25% lower than expected standard cost)
+                        // 2. Check for price typos (> 25% higher OR > 25% lower than expected standard cost)
             const costInputNode = cardNode.querySelector(`.cost-input[data-item-id="${itemId}"]`);
             if (costInputNode && deliveredQty > 0) {
-                const stdUnitCostNIO = parseFloat(costInputNode.getAttribute("data-std-unit-nio") || 0);
-                const enteredTotalNIO = parseFloat(costInputNode.value || 0);
+                const stdUnitCostNIO = parseCleanDecimal(costInputNode.getAttribute("data-std-unit-nio"));
+                const enteredTotalNIO = parseCleanDecimal(costInputNode.value);
                 const expectedTotalNIO = stdUnitCostNIO * deliveredQty;
 
                 if (expectedTotalNIO > 0 && enteredTotalNIO > 0) {
@@ -576,11 +584,11 @@ async function processIncomingDelivery(orderId) {
             const itemId = input.getAttribute("data-item-id");
             const ingTextName = input.getAttribute("data-ing-name"); 
             const orderedQty = parseFloat(input.getAttribute("data-ordered-qty") || 0);
-            const deliveredQty = parseFloat(input.value || 0);
+                        const deliveredQty = parseCleanDecimal(input.value);
             const equivalenceMultiplier = parseFloat(input.getAttribute("data-factor") || 1);
 
             const costInputNode = cardNode.querySelector(`.cost-input[data-item-id="${itemId}"]`);
-            const enteredLineTotalCost = costInputNode ? parseFloat(costInputNode.value || 0) : 0;
+            const enteredLineTotalCost = costInputNode ? parseCleanDecimal(costInputNode.value) : 0;
 
             console.log(`📦 Processing Item - ID: ${itemId}, Delivered Qty: ${deliveredQty}, Total Line Cost: $${enteredLineTotalCost}`);
 
