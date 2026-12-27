@@ -398,7 +398,7 @@ function renderDashboardGrids(searchTerm = "") {
 
             const isDisabledAttr = isReceived ? "disabled" : "";
 
-            itemsHtml += "<div class='item-line' style='display: grid; grid-template-columns: 2fr 1.2fr 1.4fr 1.4fr; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid #f1f5f9;'>" +
+            itemsHtml += "<div class='item-line' style='display: grid; grid-template-columns: 1.8fr 1fr 1.2fr 1.8fr; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid #f1f5f9;'>" +
                 "<div style='font-weight: 500; text-align: left; font-size: 0.85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;'>" + item.ingredient_name + "</div>" +
                 "<div style='color: var(--text-muted); text-transform: capitalize; font-size: 0.8rem; text-align: left;'>" + (item.supplier_uom || "Uds") + "</div>" +
                 "<div style='text-align: left;'>" +
@@ -437,7 +437,7 @@ function renderDashboardGrids(searchTerm = "") {
                     <input type="text" class="invoice-input" id="invoice-${order.id}" value="${order.invoice_number || ''}" placeholder="Ej: FAC-10492" ${isReceived ? 'disabled' : ''}>
                 </div>
                 
-                <div style="margin-top: 15px; margin-bottom: 5px; display: grid; grid-template-columns: 2fr 1.2fr 1.4fr 1.4fr; gap: 10px; font-size: 0.72rem; font-weight: 800; color: #64748b; text-transform: uppercase; border-bottom: 2px solid #e2e8f0; padding-bottom: 4px;">
+                <div style="margin-top: 15px; margin-bottom: 5px; display: grid; grid-template-columns: 1.8fr 1fr 1.2fr 1.8fr; gap: 10px; font-size: 0.72rem; font-weight: 800; color: #64748b; text-transform: uppercase; border-bottom: 2px solid #e2e8f0; padding-bottom: 4px;">
                     <span style="text-align: left;">Producto</span>
                     <span style="text-align: left;">Formato</span>
                     <span style="text-align: center;">Recibido</span>
