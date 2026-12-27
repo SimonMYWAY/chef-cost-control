@@ -544,7 +544,15 @@ async function processIncomingDelivery(orderId) {
     } catch (sessionErr) {
         console.warn("Failed to extract active guard session logs:", sessionErr);
     }
-
+ // 🔒 ANTI-DOUBLE-CLICK LOCK: Immediately disable the receive button before network calls begin!
+    const receiveBtn = cardNode ? cardNode.querySelector(".btn-receive") : null;
+    if (receiveBtn) {
+        if (receiveBtn.disabled) return; // Already processing
+        receiveBtn.disabled = true;
+        receiveBtn.style.opacity = "0.5";
+        receiveBtn.style.cursor = "not-allowed";
+        receiveBtn.innerText = "⏳ Procesando recepción...";
+    }
     try {
         const itemInputs = cardNode.querySelectorAll(".qty-input");
         const headers = { "apikey": API_KEY, "Authorization": "Bearer " + API_KEY, "Content-Type": "application/json" };
@@ -695,7 +703,14 @@ async function processIncomingDelivery(orderId) {
             await checkLiveInventorySessionStatusFromServer();
         }
 
-    } catch (err) {
+        } catch (err) {
+        if (receiveBtn) {
+            receiveBtn.disabled = false;
+            receiveBtn.style.opacity = "1";
+            receiveBtn.style.cursor = "pointer";
+            receiveBtn.innerText = "Efectuar Recepción ✔️";
+        }
+
         console.error("Critical receiving pipeline collapse:", err);
         alert(`❌ Error crítico al procesar la entrega: ${err.message}`);
     }
