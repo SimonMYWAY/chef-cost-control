@@ -1164,27 +1164,35 @@ function viewRecipeDetails(recipeId, name, category, servings, uom) {
     rowsTarget.innerHTML = "<tr><td colspan='4' style='color:var(--text-muted); text-align:center;'>⏳ Buscando detalles...</td></tr>";
     document.getElementById("recipe-modal").style.display = "flex";
     
-    // 🌟 UNIFIED DIRECT FIREWALL HANDSHAKE: Fetch exactly this specific ingredient row record from the database live
+        // 🌟 UNIFIED DIRECT FIREWALL HANDSHAKE: Fetch recipe header + shadow ingredient row live
     Promise.all([
         fetch(API_URL + "recipe_ingredients?recipe_id=eq." + recipeId, { headers: { "apikey": API_KEY } }).then(r => r.json()),
-        fetch(API_URL + "ingredients?id=eq." + recipeId, { headers: { "apikey": API_KEY } }).then(r => r.json()), // 👈 Fresh single record row
-        fetch(API_URL + "ingredients", { headers: { "apikey": API_KEY } }).then(r => r.json()) // Full lookup map for rows
+        fetch(API_URL + "ingredients?id=eq." + recipeId, { headers: { "apikey": API_KEY } }).then(r => r.json()),
+        fetch(API_URL + "ingredients", { headers: { "apikey": API_KEY } }).then(r => r.json()),
+        fetch(API_URL + "recipes?id=eq." + recipeId, { headers: { "apikey": API_KEY } }).then(r => r.json())
     ])
     .then(function(results) {
         var lines = results[0];
         var specificTier2IngMatch = results[1];
         var allMasterIngredientsList = results[2];
+        var recipeHeaderMatch = results[3];
         
         rowsTarget.innerHTML = "";
         
-        // 🌟 LIVE CLOUD RESOLUTION: Extract the new typed unit directly out of the fresh server single-row array
         var activeUnitLabel = (uom && String(uom).trim() !== "" && String(uom) !== "undefined") ? String(uom).trim() : "porciones";
         
         if (specificTier2IngMatch && specificTier2IngMatch.length > 0) {
             var targetShadowItem = specificTier2IngMatch[0];
             isTier2Preparation = true;
-            // Capture the chef's pending staging sandbox unit 'recipe_uom', fallback onto production 'uom'
-            activeUnitLabel = String(targetShadowItem.recipe_uom || targetShadowItem.uom || "gr").trim();
+            activeUnitLabel = String(targetShadowItem.recipe_uom || targetShadowItem.uom || activeUnitLabel).trim();
+        } else if (recipeHeaderMatch && recipeHeaderMatch.length > 0) {
+            var rHeader = recipeHeaderMatch[0];
+            var dbRecipeUnit = rHeader.serving_unit || rHeader.yield_uom || rHeader.unit || "";
+            if (String(dbRecipeUnit).trim() !== "") {
+                activeUnitLabel = String(dbRecipeUnit).trim();
+            } else if (activeUnitLabel === "porciones" && isTier2Preparation) {
+                activeUnitLabel = "gr";
+            }
         } else if (activeUnitLabel === "porciones" && isTier2Preparation) {
             activeUnitLabel = "gr";
         }
@@ -2784,7 +2792,7 @@ function approveRecipe(id) {
                 // =======================================================================
                 // 🛑 SCENARIO B: UOM INTERACTION INTERCEPTOR (STAGING SANDBOX ENGINE)
                 // =======================================================================
-                var targetUomToPersist = "gr"; // Default fallback
+                var targetUomToPersist = String(recipe.serving_unit || recipe.yield_uom || "gr").trim(); // Reads chef's unit first!
 
                 if (recipe.category === "tier2" && Array.isArray(masterIngredients)) {
                     var existingShadowItem = masterIngredients.find(function(i) { return String(i.id) === String(id); });
