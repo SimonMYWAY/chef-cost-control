@@ -1181,11 +1181,14 @@ function viewRecipeDetails(recipeId, name, category, servings, uom) {
         
         var activeUnitLabel = (uom && String(uom).trim() !== "" && String(uom) !== "undefined") ? String(uom).trim() : "porciones";
         
-        if (specificTier2IngMatch && specificTier2IngMatch.length > 0) {
+                if (specificTier2IngMatch && specificTier2IngMatch.length > 0) {
             var targetShadowItem = specificTier2IngMatch[0];
             isTier2Preparation = true;
-            activeUnitLabel = String(targetShadowItem.recipe_uom || targetShadowItem.uom || activeUnitLabel).trim();
-        } else if (recipeHeaderMatch && recipeHeaderMatch.length > 0) {
+            // Prioritize live 'uom' over default 'recipe_uom' ('g') so 'oz' displays properly
+            activeUnitLabel = String(targetShadowItem.uom || targetShadowItem.recipe_uom || "gr").trim();
+        }
+ 
+        else if (recipeHeaderMatch && recipeHeaderMatch.length > 0) {
             var rHeader = recipeHeaderMatch[0];
             var dbRecipeUnit = rHeader.serving_unit || rHeader.yield_uom || rHeader.unit || "";
             if (String(dbRecipeUnit).trim() !== "") {
@@ -2798,17 +2801,20 @@ function approveRecipe(id) {
                     var existingShadowItem = masterIngredients.find(function(i) { return String(i.id) === String(id); });
                     
                     if (existingShadowItem) {
-                        // 🌟 READ DIRECTLY FROM THE DATABASE FIELDS:
-                        // oldUomClean = the live, un-altered unit currently used by your parent recipes
+                                                // 🌟 READ DIRECTLY FROM THE DATABASE FIELDS:
                         var oldUomClean = String(existingShadowItem.uom || "gr").trim();
-                        
-                        // newUomClean = the temporary staging field where the chef wrote their new suggestion
-                        var newUomClean = String(existingShadowItem.recipe_uom || oldUomClean).trim();
+                        var rawStagingUom = String(existingShadowItem.recipe_uom || "").trim();
+
+                        // Ignore recipe_uom if it is just the default 'g' while uom is already set to something else (like 'oz')
+                        var newUomClean = (rawStagingUom === "" || (rawStagingUom.toLowerCase() === "g" && oldUomClean.toLowerCase() !== "g"))
+                            ? oldUomClean
+                            : rawStagingUom;
 
                         targetUomToPersist = oldUomClean; // Default to old unit until approved
 
-                        // Detect if a modification to the unit occurred in the staging sandbox
+                        // Detect if a real modification to the unit occurred in the staging sandbox
                         if (oldUomClean.toLowerCase() !== newUomClean.toLowerCase()) {
+
                             console.log(`⚠️ Staging Firewall caught UOM change: "${oldUomClean}" vs "${newUomClean}"`);
                             
                             // Trigger interactive confirm dialog selection layer
